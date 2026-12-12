@@ -1,0 +1,22 @@
+# Overlay for running Python tooling in a container. Use with docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm dev <command>
+# (the `just` recipes do this for you)
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: infra/docker/dev.Dockerfile
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - dev-venv:/opt/venv
+    environment:
+      GUIDANCE_ENV: local
+      GUIDANCE_DATABASE_URL: postgresql+psycopg://guidance:guidance@guidance-postgres:5432/guidance
+      GUIDANCE_OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    profiles: ["dev"]
+
+volumes:
+  dev-venv:

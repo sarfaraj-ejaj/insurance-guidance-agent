@@ -1,0 +1,21 @@
+# Local infrastructure. Python tooling lives in docker-compose.dev.yml.
+services:
+  guidance-postgres:
+    image: pgvector/pgvector:pg16
+    container_name: guidance-postgres
+    environment:
+      POSTGRES_USER: guidance
+      POSTGRES_PASSWORD: guidance   # local development only
+      POSTGRES_DB: guidance
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guidance -d guidance"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

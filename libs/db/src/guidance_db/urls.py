@@ -1,0 +1,21 @@
+import os
+
+from guidance_core.settings import get_settings
+from sqlalchemy.engine import make_url
+
+APP_ROLE = "guidance_app"
+APP_PASSWORD = "guidance_app"  # local development only  # noqa: S105
+
+
+def derive_app_url(owner_url: str) -> str:
+    """Same server and database as the owner URL, but the restricted app role."""
+    url = make_url(owner_url).set(username=APP_ROLE, password=APP_PASSWORD)
+    return url.render_as_string(hide_password=False)
+
+
+def get_app_database_url() -> str:
+    """URL the application connects with (never the owner role)."""
+    explicit = os.environ.get("GUIDANCE_APP_DATABASE_URL")
+    if explicit:
+        return explicit
+    return derive_app_url(get_settings().database_url)

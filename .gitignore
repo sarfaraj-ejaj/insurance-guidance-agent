@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.pyright/
+.import_linter_cache/
+.env
+.env.*
+!.env.example
+data/
+node_modules/
+dist/
+.DS_Store
+*.log

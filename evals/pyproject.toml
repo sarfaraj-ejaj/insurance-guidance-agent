@@ -1,0 +1,13 @@
+[project]
+name = "guidance-evals"
+version = "0.0.0"
+description = "Evaluation datasets, runners and gates"
+requires-python = ">=3.12"
+dependencies = ["pyyaml>=6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/guidance_evals"]

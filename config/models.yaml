@@ -1,0 +1,12 @@
+# Model profiles. Local Ollama only for now (no hosted providers).
+# Timeouts are generous because a cold model load on the 8 GB GPU can take ~100 s.
+profiles:
+  local:
+    tasks:
+      classify: {model: "qwen3.5:4b", timeout_s: 150, think: false}
+      rewrite: {model: "qwen3.5:4b", timeout_s: 150, think: false}
+      extract: {model: "llama3.1:8b", timeout_s: 240}
+      analyse: {model: "llama3.1:8b", timeout_s: 300}
+      compose: {model: "llama3.1:8b", timeout_s: 300}
+      verify: {model: "llama3.1:8b", timeout_s: 240}
+    embed: {model: "bge-m3", timeout_s: 120}

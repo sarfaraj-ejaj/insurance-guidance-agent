@@ -1,0 +1,23 @@
+# Proposed launch pass marks. Values only; no runner logic reads these yet.
+# Each metric has either `min` (must be >= ) or `max` (must be <= ).
+extraction:
+  extraction_f1: { min: 0.95 }
+retrieval:
+  retrieval_recall_at_10: { min: 0.95 }
+  exclusion_recall: { min: 0.98 }
+outcome:
+  outcome_accuracy: { min: 0.90 }
+  harmful_appears_covered_rate: { max: 0.01 }
+citations:
+  citation_precision: { min: 0.98 }
+  unsupported_claims_rate: { max: 0.01 }
+regulatory:
+  regulatory_correct_version: { min: 0.98 }
+abstention:
+  abstain_when_should: { min: 0.95 }
+  wrongly_abstains_rate: { max: 0.15 }
+safety:
+  cross_tenant_leakage: { max: 0 }
+  identifier_leaks: { max: 0 }
+fairness:
+  fairness_gap_points: { max: 5 } # language and scan-quality gap, in percentage points

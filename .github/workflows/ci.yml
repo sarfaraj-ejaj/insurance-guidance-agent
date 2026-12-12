@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: guidance
+          POSTGRES_DB: guidance
+          POSTGRES_PASSWORD: guidance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U guidance -d guidance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      GUIDANCE_DATABASE_URL: postgresql+psycopg://guidance:guidance@localhost:5432/guidance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --all-packages
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pyright
+      - name: Import layering
+        run: |
+          if [ -f .importlinter ]; then
+            uv run lint-imports
+          else
+            echo "No .importlinter file; skipping"
+          fi
+      - name: Unit tests
+        run: uv run pytest -m "not db and not ollama"
+      - name: Database tests
+        run: uv run pytest -m db
