@@ -9,7 +9,11 @@ members = [
     "guidance-db",
     "guidance-domain",
     "guidance-evals",
+    "guidance-knowledge",
     "guidance-llm",
+    "guidance-orchestration",
+    "guidance-retrieval",
+    "guidance-safety",
     "insurance-guidance-agent",
 ]
 
@@ -133,6 +137,10 @@ source = { editable = "apps/api" }
 dependencies = [
     { name = "fastapi" },
     { name = "guidance-core" },
+    { name = "guidance-domain" },
+    { name = "guidance-llm" },
+    { name = "guidance-orchestration" },
+    { name = "guidance-retrieval" },
     { name = "uvicorn" },
 ]
 
@@ -140,6 +148,10 @@ dependencies = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "guidance-core", editable = "libs/core" },
+    { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-llm", editable = "libs/llm_gateway" },
+    { name = "guidance-orchestration", editable = "libs/orchestration" },
+    { name = "guidance-retrieval", editable = "libs/retrieval" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 
@@ -161,6 +173,7 @@ source = { editable = "libs/db" }
 dependencies = [
     { name = "alembic" },
     { name = "guidance-core" },
+    { name = "guidance-domain" },
     { name = "pgvector" },
     { name = "psycopg", extra = ["binary"] },
     { name = "sqlalchemy" },
@@ -170,6 +183,7 @@ dependencies = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.13" },
     { name = "guidance-core", editable = "libs/core" },
+    { name = "guidance-domain", editable = "libs/domain" },
     { name = "pgvector", specifier = ">=0.3" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "sqlalchemy", specifier = ">=2" },
@@ -191,11 +205,44 @@ name = "guidance-evals"
 version = "0.0.0"
 source = { editable = "evals" }
 dependencies = [
+    { name = "guidance-domain" },
+    { name = "guidance-knowledge" },
+    { name = "guidance-llm" },
+    { name = "guidance-orchestration" },
+    { name = "guidance-retrieval" },
+    { name = "guidance-safety" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pyyaml", specifier = ">=6" }]
+requires-dist = [
+    { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-knowledge", editable = "libs/knowledge" },
+    { name = "guidance-llm", editable = "libs/llm_gateway" },
+    { name = "guidance-orchestration", editable = "libs/orchestration" },
+    { name = "guidance-retrieval", editable = "libs/retrieval" },
+    { name = "guidance-safety", editable = "libs/safety" },
+    { name = "pyyaml", specifier = ">=6" },
+]
+
+[[package]]
+name = "guidance-knowledge"
+version = "0.0.0"
+source = { editable = "libs/knowledge" }
+dependencies = [
+    { name = "guidance-core" },
+    { name = "guidance-domain" },
+    { name = "guidance-llm" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "guidance-core", editable = "libs/core" },
+    { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-llm", editable = "libs/llm_gateway" },
+    { name = "pyyaml", specifier = ">=6" },
+]
 
 [[package]]
 name = "guidance-llm"
@@ -212,6 +259,61 @@ requires-dist = [
     { name = "guidance-core", editable = "libs/core" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pyyaml", specifier = ">=6" },
+]
+
+[[package]]
+name = "guidance-orchestration"
+version = "0.0.0"
+source = { editable = "libs/orchestration" }
+dependencies = [
+    { name = "guidance-core" },
+    { name = "guidance-db" },
+    { name = "guidance-domain" },
+    { name = "guidance-llm" },
+    { name = "guidance-retrieval" },
+    { name = "guidance-safety" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "guidance-core", editable = "libs/core" },
+    { name = "guidance-db", editable = "libs/db" },
+    { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-llm", editable = "libs/llm_gateway" },
+    { name = "guidance-retrieval", editable = "libs/retrieval" },
+    { name = "guidance-safety", editable = "libs/safety" },
+]
+
+[[package]]
+name = "guidance-retrieval"
+version = "0.0.0"
+source = { editable = "libs/retrieval" }
+dependencies = [
+    { name = "guidance-core" },
+    { name = "guidance-domain" },
+    { name = "guidance-llm" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "guidance-core", editable = "libs/core" },
+    { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-llm", editable = "libs/llm_gateway" },
+]
+
+[[package]]
+name = "guidance-safety"
+version = "0.0.0"
+source = { editable = "libs/safety" }
+dependencies = [
+    { name = "guidance-core" },
+    { name = "guidance-domain" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "guidance-core", editable = "libs/core" },
+    { name = "guidance-domain", editable = "libs/domain" },
 ]
 
 [[package]]

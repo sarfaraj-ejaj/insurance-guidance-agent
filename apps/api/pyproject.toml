@@ -3,7 +3,15 @@ name = "guidance-api"
 version = "0.0.0"
 description = "HTTP apps (public and private) for the insurance guidance agent"
 requires-python = ">=3.12"
-dependencies = ["guidance-core", "fastapi>=0.115", "uvicorn>=0.30"]
+dependencies = [
+  "guidance-core",
+  "guidance-domain",
+  "guidance-llm",
+  "guidance-orchestration",
+  "guidance-retrieval",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -14,4 +22,7 @@ packages = ["src/guidance_api"]
 
 [tool.uv.sources]
 guidance-core = { workspace = true }
-
+guidance-domain = { workspace = true }
+guidance-llm = { workspace = true }
+guidance-orchestration = { workspace = true }
+guidance-retrieval = { workspace = true }

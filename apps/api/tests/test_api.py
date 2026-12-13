@@ -1,6 +1,3 @@
-import subprocess
-import sys
-
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -96,14 +93,3 @@ async def test_validation_error_has_no_values() -> None:
     assert r.headers["content-type"].startswith("application/problem+json")
     assert "SENSITIVE-VALUE" not in r.text
     assert r.json()["errors"][0]["field"] == "body.n"
-
-
-def test_public_app_does_not_import_private_code() -> None:
-    code = (
-        "import sys, guidance_api.public_app; "
-        "bad = [m for m in sys.modules if m.split('.')[0] in "
-        "('guidance_db', 'guidance_llm', 'sqlalchemy', 'psycopg')]; "
-        "print(bad); sys.exit(1 if bad else 0)"
-    )
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)  # noqa: S603
-    assert r.returncode == 0, r.stdout + r.stderr

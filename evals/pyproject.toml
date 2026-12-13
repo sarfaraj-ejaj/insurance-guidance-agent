@@ -3,7 +3,23 @@ name = "guidance-evals"
 version = "0.0.0"
 description = "Evaluation datasets, runners and gates"
 requires-python = ">=3.12"
-dependencies = ["pyyaml>=6"]
+dependencies = [
+  "pyyaml>=6",
+  "guidance-domain",
+  "guidance-llm",
+  "guidance-safety",
+  "guidance-knowledge",
+  "guidance-retrieval",
+  "guidance-orchestration",
+]
+
+[tool.uv.sources]
+guidance-domain = { workspace = true }
+guidance-llm = { workspace = true }
+guidance-safety = { workspace = true }
+guidance-knowledge = { workspace = true }
+guidance-retrieval = { workspace = true }
+guidance-orchestration = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

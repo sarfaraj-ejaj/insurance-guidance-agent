@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": ["general_question", "account_specific", "out_of_scope", "smalltalk", "needs_clarification"]
+    },
+    "clarifying_questions": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
+  },
+  "required": ["intent", "clarifying_questions"],
+  "additionalProperties": false
+}

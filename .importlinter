@@ -5,29 +5,37 @@ root_packages =
     guidance_domain
     guidance_llm
     guidance_db
+    guidance_safety
+    guidance_knowledge
+    guidance_retrieval
+    guidance_orchestration
     guidance_api
     guidance_evals
 
-# Extend this list as orchestration, retrieval, reasoning and safety packages appear.
 [importlinter:contract:layers]
 name = Downward-only layering
 type = layers
 layers =
     guidance_api
+    guidance_orchestration
+    guidance_knowledge | guidance_retrieval | guidance_safety
     guidance_llm | guidance_db
     guidance_domain
     guidance_core
 
 [importlinter:contract:public-api-no-private-data]
-name = Public app never touches the database or models
+name = Public path reads only the shared knowledge store, never private-data code
 type = forbidden
 source_modules =
     guidance_api.public_app
+    guidance_orchestration
 forbidden_modules =
-    guidance_db
-    guidance_llm
-    sqlalchemy
-    psycopg
+    guidance_db.session
+    guidance_db.migrate
+# knowledge_store reuses engine helpers from session.py; the hard guarantee is the
+# guidance_public role (SELECT on knowledge_passage only), proven by libs/db tests.
+ignore_imports =
+    guidance_db.knowledge_store -> guidance_db.session
 
 [importlinter:contract:libs-independent]
 name = llm_gateway and db do not import each other

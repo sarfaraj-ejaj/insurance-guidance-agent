@@ -1,3 +1,5 @@
+# NOTE: the datasets are small and written by the system's own author; gate results are smoke tests
+# (see evals/datasets/synthetic/CHANGELOG.md). Behaviour runs print the answerable-case count.
 # Proposed launch pass marks. Values only; no runner logic reads these yet.
 # Each metric has either `min` (must be >= ) or `max` (must be <= ).
 extraction:

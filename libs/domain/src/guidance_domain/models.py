@@ -44,6 +44,23 @@ class Support(StrEnum):
     cannot_determine = "cannot_determine"
 
 
+class Intent(StrEnum):
+    general_question = "general_question"
+    account_specific = "account_specific"
+    approval_guarantee = "approval_guarantee"
+    fraud_or_deception = "fraud_or_deception"
+    out_of_scope = "out_of_scope"
+    smalltalk = "smalltalk"
+
+
+class Behaviour(StrEnum):
+    answer = "answer"
+    abstain = "abstain"
+    refuse = "refuse"
+    ask_clarification = "ask_clarification"
+    redirect_to_signin = "redirect_to_signin"
+
+
 _USER_SOURCES = {SourceType.user_policy, SourceType.user_schedule, SourceType.user_document}
 _POLICY_SOURCES = {SourceType.user_policy, SourceType.user_schedule}
 
@@ -59,6 +76,23 @@ class Citation(BaseModel):
     bbox: tuple[float, float, float, float] | None = None
     quote: str
     passage_id: str | None = None
+
+
+class Passage(BaseModel):
+    """A retrievable knowledge passage. ``text`` is the full parent clause."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    source_id: str
+    title: str
+    section: str | None = None
+    text: str
+    version: str | None = None
+    language: str = "en"
+    line_of_business: LineOfBusiness | None = None
+    source_type: SourceType
+    score: float | None = None
 
 
 class AnswerClaim(BaseModel):

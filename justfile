@@ -48,6 +48,14 @@ layers:
 
 check: lint types layers test
 
+# Apply database migrations (owner role)
+migrate:
+    {{run}} uv run python -m guidance_db.migrate upgrade head
+
+# Load the synthetic knowledge corpus (needs `just up`, `just migrate`, Ollama with bge-m3)
+ingest:
+    {{run}} uv run python scripts/ingest_knowledge.py
+
 models:
     ollama pull bge-m3
     ollama list

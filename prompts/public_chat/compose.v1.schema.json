@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "answerable": {"type": "boolean"},
+    "claims": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {"type": "string", "minLength": 1},
+          "passage_id": {"type": "string", "minLength": 1},
+          "quote": {"type": "string", "minLength": 1}
+        },
+        "required": ["text", "passage_id", "quote"],
+        "additionalProperties": false
+      }
+    },
+    "next_steps": {"type": "array", "items": {"type": "string"}, "maxItems": 2},
+    "missing": {"type": "array", "items": {"type": "string"}, "maxItems": 3}
+  },
+  "required": ["answerable", "claims", "next_steps", "missing"],
+  "additionalProperties": false
+}

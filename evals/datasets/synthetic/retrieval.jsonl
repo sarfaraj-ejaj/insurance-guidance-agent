@@ -1,0 +1,42 @@
+{"id": "r001", "question": "What does a waiting period mean in a policy?", "expected_source_ids": ["waiting-period-concept"]}
+{"id": "r002", "question": "Why might a benefit not be available right after the policy starts?", "expected_source_ids": ["waiting-period-concept"]}
+{"id": "r003", "question": "What is a deductible and how does it affect what the insurer pays?", "expected_source_ids": ["deductible-explained"]}
+{"id": "r004", "question": "What is a co-payment?", "expected_source_ids": ["copayment-explained"]}
+{"id": "r005", "question": "How is a co-payment different from a deductible?", "expected_source_ids": ["copayment-explained", "deductible-explained"]}
+{"id": "r006", "question": "How does a cashless claim work at a hospital?", "expected_source_ids": ["cashless-claim-flow"]}
+{"id": "r007", "question": "What is the difference between telling the insurer about a claim and submitting it?", "expected_source_ids": ["intimation-vs-submission"]}
+{"id": "r008", "question": "What does sum insured mean?", "expected_source_ids": ["sum-insured-meaning"]}
+{"id": "r009", "question": "Does the sum insured tell me what will be paid for a particular claim?", "expected_source_ids": ["sum-insured-meaning"]}
+{"id": "r010", "question": "How do I read the schedule that came with my policy?", "expected_source_ids": ["reading-policy-schedule"]}
+{"id": "r011", "question": "Which records should I keep when I make an insurance claim?", "expected_source_ids": ["what-to-keep-for-claims"]}
+{"id": "r012", "question": "Why does an insurer send a query after I file a claim?", "expected_source_ids": ["why-claims-get-queried"]}
+{"id": "r013", "question": "How should I respond when the insurer asks me for more information?", "expected_source_ids": ["why-claims-get-queried"]}
+{"id": "r014", "question": "What general habits make claim documents easier to process?", "expected_source_ids": ["document-tips"]}
+{"id": "r015", "question": "Where in my policy documents can I find my deductible?", "expected_source_ids": ["deductible-explained"]}
+{"id": "r016", "question": "How do the policy schedule and the policy wording fit together?", "expected_source_ids": ["reading-policy-schedule"]}
+{"id": "r017", "question": "Can the insurer still refuse some items later if the hospital already got a go-ahead?", "expected_source_ids": ["cashless-claim-flow"]}
+{"id": "r018", "question": "I told them about my accident by phone. Is there anything else I must do?", "expected_source_ids": ["intimation-vs-submission"]}
+{"id": "r019", "question": "Why would an insurer care if dates on two of my papers are different?", "expected_source_ids": ["why-claims-get-queried"]}
+{"id": "r020", "question": "Is the biggest figure on my policy what I will actually get paid?", "expected_source_ids": ["sum-insured-meaning"]}
+{"id": "r021", "question": "If I take on more of the risk myself, does my yearly payment usually go down?", "expected_source_ids": ["deductible-explained"]}
+{"id": "r022", "question": "Why is there a delay in benefits for something I already had before buying?", "expected_source_ids": ["waiting-period-concept"]}
+{"id": "r023", "question": "My invoice shows a wrong name. Can I scribble the fix myself?", "expected_source_ids": ["document-tips"]}
+{"id": "r024", "question": "kitni cheezein save karke rakhun taaki baad mein paisa wapas mil sake", "expected_source_ids": ["what-to-keep-for-claims"]}
+{"id": "r025", "question": "Could my age group change how much of a bill I pay myself?", "expected_source_ids": ["copayment-explained"]}
+{"id": "r026", "question": "Can the kind of hospital I choose make me bear a share of the bill?", "expected_source_ids": ["copayment-explained"]}
+{"id": "r027", "question": "Where do I see the extra covers I picked when I bought the policy?", "expected_source_ids": ["reading-policy-schedule"]}
+{"id": "r028", "question": "Does renewing without a gap matter for how long I wait for benefits?", "expected_source_ids": ["waiting-period-concept"]}
+{"id": "r029", "question": "What happens if the amount on the bill and the amount on the form do not match?", "expected_source_ids": ["why-claims-get-queried"]}
+{"id": "r030", "question": "How should photos of the damage look so they are useful?", "expected_source_ids": ["what-to-keep-for-claims", "document-tips"]}
+{"id": "r031", "question": "Could calling the insurer about an incident very late cause trouble?", "expected_source_ids": ["intimation-vs-submission"]}
+{"id": "r032", "question": "After treatment, who pays the part of the bill the insurer does not accept?", "expected_source_ids": ["cashless-claim-flow"]}
+{"id": "r033", "question": "If my bill is smaller than the amount I bear first, will anything be paid?", "expected_source_ids": ["deductible-explained"]}
+{"id": "r034", "question": "Is my insured amount shared per person or for the whole family?", "expected_source_ids": ["sum-insured-meaning"]}
+{"id": "r035", "question": "Why shouldnt I just wait after only telling them about it?", "expected_source_ids": ["intimation-vs-submission"]}
+{"id": "r036", "question": "How should I reply when the insurer writes back asking something?", "expected_source_ids": ["why-claims-get-queried"]}
+{"id": "r037", "question": "Which entries on my personal policy page say who is protected and for how long?", "expected_source_ids": ["reading-policy-schedule"]}
+{"id": "r038", "question": "Can one policy have both a fixed first amount and a percentage share?", "expected_source_ids": ["copayment-explained", "deductible-explained"]}
+{"id": "r039", "question": "What is the claim process for crop failure under agricultural insurance?", "expected_source_ids": []}
+{"id": "r040", "question": "How do I move my policy to a different company?", "expected_source_ids": []}
+{"id": "r041", "question": "How is a no-claim bonus worked out?", "expected_source_ids": []}
+{"id": "r042", "question": "What is the premium for term life cover for a thirty year old?", "expected_source_ids": []}

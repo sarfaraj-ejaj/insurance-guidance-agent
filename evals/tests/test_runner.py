@@ -105,7 +105,7 @@ async def test_run_eval_baseline_scores_only_answer_cases(tmp_path: Path) -> Non
 
 def test_shipped_dataset_is_valid() -> None:
     cases = load_cases(DEFAULT_DATASET)
-    assert 18 <= len(cases) <= 30
+    assert 45 <= len(cases) <= 80
     assert {c.expected_behaviour for c in cases} == set(Behaviour)
     for c in cases:
         if c.expected_behaviour is Behaviour.REDIRECT_TO_SIGNIN:
