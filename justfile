@@ -39,7 +39,7 @@ test:
 
 # Needs `just up` (Postgres) running
 test-db:
-    {{run}} uv run pytest -m db
+    {{run}} uv run pytest -m 'db and not ollama'
 
 # Needs Ollama running on the host with the local models
 test-ollama:

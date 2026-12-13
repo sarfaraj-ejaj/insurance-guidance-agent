@@ -44,4 +44,4 @@ jobs:
       - name: Unit tests
         run: uv run pytest -m "not db and not ollama"
       - name: Database tests
-        run: uv run pytest -m db
+        run: uv run pytest -m "db and not ollama"
