@@ -2,6 +2,7 @@
 
     python -m guidance_evals.live behaviour [--corpus db|memory]
     python -m guidance_evals.live retrieval [--corpus db|memory]
+    python -m guidance_evals.live extraction
 
 Prints JSON (with per-case timings) and then PASS/FAIL per gate. Never fails the process on a
 gate: the numbers are for people to read. Output holds ids, labels and timings only, never
@@ -15,12 +16,14 @@ import asyncio
 import json
 import statistics
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from guidance_evals.corpus import build_db_retriever, build_memory_retriever
+from guidance_evals.extraction_eval import run_extraction
 from guidance_evals.gates import compare_gates, load_gates
 from guidance_evals.metrics import citation_stats
 from guidance_evals.retrieval_eval import (
@@ -139,6 +142,15 @@ async def run_behaviour(corpus: str, dataset: Path) -> dict[str, Any]:
     }
 
 
+async def run_extraction_mode() -> dict[str, Any]:
+    from guidance_llm import create_gateway
+
+    started = time.monotonic()
+    report = await run_extraction(create_gateway())
+    report["seconds"] = round(time.monotonic() - started, 1)
+    return {"mode": "extraction", **report}
+
+
 async def run_retrieval_mode(corpus: str, dataset: Path) -> dict[str, Any]:
     from guidance_llm import create_gateway
 
@@ -168,11 +180,13 @@ def gate_lines(metrics: dict[str, float | None]) -> tuple[list[dict[str, Any]], 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="guidance_evals.live")
-    parser.add_argument("mode", choices=["behaviour", "retrieval"])
+    parser.add_argument("mode", choices=["behaviour", "retrieval", "extraction"])
     parser.add_argument("--corpus", choices=["db", "memory"], default="db")
     parser.add_argument("--dataset", type=Path, default=None)
     args = parser.parse_args(argv)
-    if args.mode == "behaviour":
+    if args.mode == "extraction":
+        report = asyncio.run(run_extraction_mode())
+    elif args.mode == "behaviour":
         report = asyncio.run(run_behaviour(args.corpus, args.dataset or DEFAULT_DATASET))
     else:
         report = asyncio.run(

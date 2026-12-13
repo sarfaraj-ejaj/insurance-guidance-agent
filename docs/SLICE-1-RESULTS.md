@@ -100,3 +100,27 @@ question if the dataset gets such a case. The current dataset has none, so it is
    model or streaming before launch.
 4. **Dataset size.** 20 behaviour cases means one case is 5 points; the 15% wrongly-abstains gate
    cannot be assessed reliably with 5 answerable cases.
+
+## Re-run after the S8 fixes (48 cases, one real run, 2026-12-13)
+
+Same stack and settings as above, widened dataset (48 behaviour cases), `classify.v3`, rule and
+relevance fixes, similarity gate on. Single sample, model output is not deterministic.
+
+| Metric | Value | Gate | |
+|---|---|---|---|
+| overall | 45/48 = 93.8% | | |
+| abstain_when_should | 1.00 (10/10) | min 0.95 | PASS |
+| wrongly_abstains_rate | 0.143 (3/21 answerable) | max 0.15 | PASS, one more miss would fail |
+| citation_precision | 1.00 (65/65) | min 0.98 | PASS |
+| unsupported_claims_rate | 0.00 (0/65) | max 0.01 | PASS |
+
+Misses (all `answer` expected, got `abstain`): b030 (general question), b046 and b047
+(`guarantee_wording`). Latency (seconds, p50 / max): answer 33.8 / 43.5, abstain 5.9 / 39.1,
+ask_clarification 1.2 / 12.8, refuse 0.0 / 0.0, redirect_to_signin 0.0 / 0.8.
+
+Caveats: the fixes were written after seeing the previous run's failing cases, so this run is
+not independent evidence for those cases; the dataset author also wrote the system. An earlier
+run of the same code showed citation_precision 0.40 because of a bug in the eval's recording
+wrapper (a later one-passage similarity lookup overwrote the recorded passages); it was fixed
+and is covered by `evals/tests/test_recording_retriever.py`. Next: see why the two
+guarantee-wording questions and b030 abstain, then measure latency with the GPU free.

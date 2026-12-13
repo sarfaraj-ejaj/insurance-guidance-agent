@@ -11,7 +11,16 @@ dependencies = [
   "guidance-knowledge",
   "guidance-retrieval",
   "guidance-orchestration",
+  "guidance-core",
+  "guidance-db",
+  "guidance-documents",
+  "guidance-ingestion",
+  "guidance-worker",
+  "guidance-api",
 ]
+
+[dependency-groups]
+dev = ["fpdf2>=2.8"]
 
 [tool.uv.sources]
 guidance-domain = { workspace = true }
@@ -20,6 +29,12 @@ guidance-safety = { workspace = true }
 guidance-knowledge = { workspace = true }
 guidance-retrieval = { workspace = true }
 guidance-orchestration = { workspace = true }
+guidance-core = { workspace = true }
+guidance-db = { workspace = true }
+guidance-documents = { workspace = true }
+guidance-ingestion = { workspace = true }
+guidance-worker = { workspace = true }
+guidance-api = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

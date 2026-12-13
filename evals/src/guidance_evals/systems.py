@@ -30,7 +30,10 @@ class RecordingRetriever:
 
             async def search_detailed(query: str, *, filters=None, k: int = 5):  # noqa: ANN001, ANN202
                 res = await self._inner.search_detailed(query, filters=filters, k=k)  # type: ignore[attr-defined]
-                self.last = res.passages
+                # The first lookup of a case is the one that feeds compose; a later one-passage
+                # similarity probe must not overwrite it (it made the citation check see 1 passage).
+                if not self.last:
+                    self.last = res.passages
                 return res
 
             return search_detailed

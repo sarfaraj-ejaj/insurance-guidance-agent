@@ -14,6 +14,17 @@ services:
       GUIDANCE_ENV: local
       GUIDANCE_DATABASE_URL: postgresql+psycopg://guidance:guidance@guidance-postgres:5432/guidance
       GUIDANCE_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      # Docker's network on this machine is very slow (about 40 KB/s versus 4 MB/s on the host),
+      # so wheels are downloaded on the host into .wheelhouse (just wheelhouse) and installed
+      # from there. Set UV_NO_INDEX=0 to also use PyPI.
+      UV_FIND_LINKS: /workspace/.wheelhouse
+      UV_NO_INDEX: ${UV_NO_INDEX:-1}
+      UV_NO_SYNC: "1"   # `uv run` must not try to re-sync over the network
+      # pyright needs Node; downloading it per container is slow here, so use the one that
+      # `just wheelhouse` places in .wheelhouse/node.
+      PYRIGHT_PYTHON_GLOBAL_NODE: "1"
+      PATH: /workspace/.wheelhouse/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      UV_HTTP_TIMEOUT: "300"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     profiles: ["dev"]

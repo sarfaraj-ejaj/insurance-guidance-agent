@@ -35,3 +35,21 @@ def get_public_database_url() -> str:
     if explicit:
         return explicit
     return derive_public_url(get_settings().database_url)
+
+
+WORKER_ROLE = "guidance_worker"
+WORKER_PASSWORD = "guidance_worker"  # local development only  # noqa: S105
+
+
+def derive_worker_url(owner_url: str) -> str:
+    """Same server and database as the owner URL, but the background worker role."""
+    url = make_url(owner_url).set(username=WORKER_ROLE, password=WORKER_PASSWORD)
+    return url.render_as_string(hide_password=False)
+
+
+def get_worker_database_url() -> str:
+    """URL the ingestion worker connects with (may claim jobs; private rows need a user)."""
+    explicit = os.environ.get("GUIDANCE_WORKER_DATABASE_URL")
+    if explicit:
+        return explicit
+    return derive_worker_url(get_settings().database_url)

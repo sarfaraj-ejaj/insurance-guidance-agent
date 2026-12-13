@@ -8,17 +8,20 @@ root_packages =
     guidance_safety
     guidance_knowledge
     guidance_retrieval
+    guidance_ingestion
+    guidance_documents
     guidance_orchestration
     guidance_api
+    guidance_worker
     guidance_evals
 
 [importlinter:contract:layers]
 name = Downward-only layering
 type = layers
 layers =
-    guidance_api
+    guidance_api | guidance_worker
     guidance_orchestration
-    guidance_knowledge | guidance_retrieval | guidance_safety
+    guidance_knowledge | guidance_retrieval | guidance_safety | guidance_ingestion | guidance_documents
     guidance_llm | guidance_db
     guidance_domain
     guidance_core

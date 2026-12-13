@@ -12,8 +12,17 @@ default:
 build:
     {{dc}} build dev
 
+# Installs the workspace from .wheelhouse with no network (Docker's network is very slow here).
 setup:
-    {{run}} uv sync --all-packages
+    {{run}} sh scripts/setup_offline.sh
+
+# Refresh .wheelhouse on the host after dependencies change (uses the host's fast network).
+wheelhouse:
+    powershell -NoProfile -File scripts/wheelhouse.ps1
+
+# Original online sync (slow here): lock-aware, updates uv.lock.
+setup-online:
+    {{dc}} run --rm -e UV_PROJECT_ENVIRONMENT=/opt/venv/{{venv}} -e UV_NO_INDEX=0 dev uv sync --all-packages
 
 up:
     docker compose up -d
@@ -55,6 +64,10 @@ migrate:
 # Load the synthetic knowledge corpus (needs `just up`, `just migrate`, Ollama with bge-m3)
 ingest:
     {{run}} uv run python scripts/ingest_knowledge.py
+
+# Run the document ingestion worker (needs `just up`, `just migrate`, Ollama with bge-m3 and llama3.1:8b)
+worker:
+    {{run}} uv run python -m guidance_worker
 
 models:
     ollama pull bge-m3

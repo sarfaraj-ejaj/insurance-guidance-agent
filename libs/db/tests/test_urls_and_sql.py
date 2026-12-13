@@ -42,3 +42,31 @@ def test_set_user_statement_is_parameterised() -> None:
     assert params == {"uid": hostile}
     assert "set_config" in str(stmt)
     assert "true" in str(stmt)  # transaction-local, like SET LOCAL
+
+
+def test_derive_worker_url_swaps_credentials_only() -> None:
+    owner = "postgresql+psycopg://guidance:guidance@guidance-postgres:5432/guidance"
+    assert (
+        urls.derive_worker_url(owner)
+        == "postgresql+psycopg://guidance_worker:guidance_worker@guidance-postgres:5432/guidance"
+    )
+
+
+def test_worker_url_prefers_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GUIDANCE_WORKER_DATABASE_URL", "postgresql+psycopg://w:x@h:1/d")
+    assert urls.get_worker_database_url() == "postgresql+psycopg://w:x@h:1/d"
+
+
+def test_worker_url_derived_when_env_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from guidance_core.settings import get_settings
+
+    monkeypatch.delenv("GUIDANCE_WORKER_DATABASE_URL", raising=False)
+    monkeypatch.setenv("GUIDANCE_DATABASE_URL", "postgresql+psycopg://guidance:guidance@db:5432/g")
+    get_settings.cache_clear()
+    try:
+        assert (
+            urls.get_worker_database_url()
+            == "postgresql+psycopg://guidance_worker:guidance_worker@db:5432/g"
+        )
+    finally:
+        get_settings.cache_clear()

@@ -4,6 +4,8 @@
 # Each metric has either `min` (must be >= ) or `max` (must be <= ).
 extraction:
   extraction_f1: { min: 0.95 }
+  extraction_wrong_value_rate: { max: 0.01 } # wrong value is worse than null; share of all field slots
+  extraction_null_correctness: { min: 0.95 } # truth-is-null slots answered null (adversarial fakes)
 retrieval:
   retrieval_recall_at_10: { min: 0.95 }
   exclusion_recall: { min: 0.98 }

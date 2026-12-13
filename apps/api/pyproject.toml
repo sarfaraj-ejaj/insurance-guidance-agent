@@ -5,6 +5,8 @@ description = "HTTP apps (public and private) for the insurance guidance agent"
 requires-python = ">=3.12"
 dependencies = [
   "guidance-core",
+  "guidance-db",
+  "guidance-documents",
   "guidance-domain",
   "guidance-llm",
   "guidance-orchestration",
@@ -22,6 +24,8 @@ packages = ["src/guidance_api"]
 
 [tool.uv.sources]
 guidance-core = { workspace = true }
+guidance-db = { workspace = true }
+guidance-documents = { workspace = true }
 guidance-domain = { workspace = true }
 guidance-llm = { workspace = true }
 guidance-orchestration = { workspace = true }

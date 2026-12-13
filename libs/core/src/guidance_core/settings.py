@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://guidance:guidance@localhost:5433/guidance"
     ollama_base_url: str = "http://localhost:11434"
     model_profile: str = "local"
+    # Where uploaded document blobs live in local development (git-ignored). Production storage
+    # is a later decision (see docs/SLICE-2.md legal review items).
+    blob_dir: str = ".data/blobs"
 
 
 @lru_cache
