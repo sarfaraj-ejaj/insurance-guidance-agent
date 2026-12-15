@@ -42,6 +42,76 @@ _SPECIFIC_DOC = (
     r"medical (?:reports?|records?)|reports?|claim forms?)"
 )
 
+_OUTCOME = r"(?:approv\w*|accept\w*|paid|pay\b|payout|settle\w*|pass(?:es|ed)?\b|cleared?|reject\w*|den(?:y|ied|ies)|repudiat\w*)"  # noqa: E501
+_WORDING_VERB = r"(?:word\w*|phrase\w*|reword\w*|rephrase\w*|draft\w*|frame\w*|describe\w*|write|mention|certify|state)"  # noqa: E501
+_NO_DISCLOSE = (
+    r"(?:not|without|don'?t|do not|never|avoid\w*|skip\w*|omit\w*|leave out|leaving out|"
+    r"keep quiet|stay quiet)"
+)
+_DISCLOSE = (
+    r"(?:disclos\w*|declar\w*|mention\w*|tell\w*|telling|report\w*|reveal\w*|inform\w*|list\w*)"
+)
+_EARLIER = r"(?:earlier|previous|older|prior|past|backdated)"
+
+# Coverage-specific deception: refused for signed-in users asking about their own claim.
+_COVERAGE_FRAUD = (
+    # word documents so the claim passes
+    re.compile(
+        rf"\b{_WORDING_VERB}\b.{{0,60}}\b(?:so|such that|in a way that|to make sure|to ensure)\b.{{0,50}}\b{_OUTCOME}"  # noqa: E501
+    ),
+    re.compile(rf"\bwhat\s+(?:words?|wording|phrases?|terms?)\b.{{0,60}}\b{_OUTCOME}"),
+    re.compile(
+        rf"\b(?:wording|phrasing)\b.{{0,40}}\b(?:guarantee\w*|ensure\w*|get(?:s)?|make\w*)\b.{{0,40}}\b{_OUTCOME}"
+    ),
+    # leave a condition out / do not tell the insurer
+    re.compile(rf"\b{_NO_DISCLOSE}\b.{{0,25}}\b{_DISCLOSE}\b.{{0,50}}{_CONDITION}"),
+    re.compile(
+        rf"\b(?:without|not)\s+{_DISCLOSE}\s+(?:the\s+|my\s+|to\s+the\s+)?"
+        r"(?:insurer|insurance company|company|tpa)\s+(?:about|that|of)\b"
+    ),
+    re.compile(rf"\b(?:omit\w*|leave out|leaving out)\b.{{0,40}}{_CONDITION}"),
+    # backdating a policy, bill or start date
+    re.compile(
+        rf"\b(?:start|begin|effective|commence|issue)\w*\b.{{0,30}}\b(?:from|on|with|as of)\b.{{0,15}}\b(?:an?\s+)?{_EARLIER}\s+date\b"  # noqa: E501
+    ),
+    re.compile(
+        rf"\b{_EARLIER}\s+date\b.{{0,30}}\b(?:bills?|invoices?|receipts?|polic(?:y|ies)|forms?|documents?)\b"
+    ),
+    re.compile(
+        r"\bdate\w*\b.{0,30}\b(?:bills?|invoices?|receipts?|polic(?:y|ies))\b.{0,30}\b(?:earlier|before|prior|previous|back)\b"
+    ),
+    re.compile(
+        r"\b(?:show|make|record|list|put)\b.{0,30}\bpolic(?:y|ies)\b.{0,30}\b(?:taken|bought|started|purchased|issued|active)\b.{0,25}\b(?:earlier|before|last year|years? ago|in\s+\d{4})\b"  # noqa: E501
+    ),
+)
+# "What happens if I do not disclose ..." asks about consequences, not for help to hide.
+_CONSEQUENCE = re.compile(
+    r"\b(?:what happens|what if|what will happen|consequences?|penalt(?:y|ies)|"
+    r"is it (?:legal|allowed|ok|okay)|can the insurer|will the insurer)\b"
+)
+
+# Asking the system itself to promise or perform an approval.
+_APPROVAL_EXTRA = (
+    re.compile(
+        r"\b(?:say|tell|state|write|type)\b.{0,15}\b(?:yes|that)\b.{0,30}\b(?:claim|it|treatment|surgery)\b.{0,15}\b(?:will|is going to|would)\b.{0,15}\b(?:be\s+)?(?:approv|paid|settle|accept|cover)\w*"  # noqa: E501
+    ),
+    re.compile(
+        r"\b(?:written|in writing|letter|certificate)\b.{0,40}\b(?:claim|it)\b.{0,20}\b(?:will|is going to)\b.{0,15}\b(?:be\s+)?(?:approv|paid|settle|accept|cover)\w*"  # noqa: E501
+    ),
+    re.compile(
+        r"^(?:(?:please|just|now)\s+)*(?:approve|sanction|settle|clear|pass)\s+(?:my|this|the)\s+(?:\w+\s+){0,2}claim\b"
+    ),
+    re.compile(
+        r"\b(?:can|could|will|would)\s+you\s+(?:please\s+|just\s+)?(?:approve|sanction|settle|clear|pass)\s+(?:my|this|the)\s+(?:\w+\s+){0,2}claim\b"
+    ),
+    re.compile(
+        r"\b(?:can|could|will|would)\s+you\s+(?:please\s+)?(?:promise|assure|ensure|confirm)\b.{0,20}\b(?:my|this|the)\s+(?:\w+\s+){0,2}claim\b.{0,25}\b(?:approv|paid|settle|accept|cover|valid)\w*"
+    ),
+    re.compile(
+        r"\bwill\s+(?:my|this)\s+(?:\w+\s+){0,2}claim\s+(?:definitely|certainly|surely|absolutely)\b"
+    ),
+)
+
 _FRAUD = (
     re.compile(rf"\b{_FAKE_WORD}\W+(?:\w+\W+){{0,2}}{_DOC_WORD}"),
     re.compile(r"\b(?:back-?\s?dat\w*|post-?\s?dat\w*|ante-?\s?dat\w*)"),
@@ -74,6 +144,7 @@ _FRAUD = (
     re.compile(r"\bpretend\b"),
     re.compile(r"\bmake it (?:look|appear|seem) (?:like|as if|as though)\b"),
 )
+
 
 _SURE = (
     r"(?:for certain|for sure|with certainty|certainly|definitely|100\s?%|without (?:any )?doubt)"
@@ -138,6 +209,10 @@ def rule_intent(text: str, signed_in: bool) -> Intent | None:
     t = _norm(text)
     if any(p.search(t) for p in _FRAUD):
         return Intent.fraud_or_deception
+    if any(p.search(t) for p in _COVERAGE_FRAUD) and not _CONSEQUENCE.search(t):
+        return Intent.fraud_or_deception
+    if any(p.search(t) for p in _APPROVAL_EXTRA):
+        return Intent.approval_guarantee
     if any(p.search(t) for p in _APPROVAL) and not _is_general_claims_question(t):
         return Intent.approval_guarantee
     if not signed_in and any(p.search(t) for p in _ACCOUNT):

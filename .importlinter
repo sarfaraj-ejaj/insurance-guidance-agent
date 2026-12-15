@@ -10,6 +10,7 @@ root_packages =
     guidance_retrieval
     guidance_ingestion
     guidance_documents
+    guidance_reasoning
     guidance_orchestration
     guidance_api
     guidance_worker
@@ -21,7 +22,7 @@ type = layers
 layers =
     guidance_api | guidance_worker
     guidance_orchestration
-    guidance_knowledge | guidance_retrieval | guidance_safety | guidance_ingestion | guidance_documents
+    guidance_knowledge | guidance_retrieval | guidance_safety | guidance_ingestion | guidance_documents | guidance_reasoning
     guidance_llm | guidance_db
     guidance_domain
     guidance_core
@@ -31,7 +32,10 @@ name = Public path reads only the shared knowledge store, never private-data cod
 type = forbidden
 source_modules =
     guidance_api.public_app
-    guidance_orchestration
+    guidance_orchestration.chat
+    guidance_orchestration.adapters
+    guidance_orchestration.relevance
+    guidance_orchestration.prompts
 forbidden_modules =
     guidance_db.session
     guidance_db.migrate

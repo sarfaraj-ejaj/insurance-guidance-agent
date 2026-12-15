@@ -3,6 +3,8 @@
     python -m guidance_evals.live behaviour [--corpus db|memory]
     python -m guidance_evals.live retrieval [--corpus db|memory]
     python -m guidance_evals.live extraction
+    python -m guidance_evals.live coverage
+    python -m guidance_evals.live coverage --rescore .data/coverage_run2.json   # no model call
 
 Prints JSON (with per-case timings) and then PASS/FAIL per gate. Never fails the process on a
 gate: the numbers are for people to read. Output holds ids, labels and timings only, never
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from guidance_evals.corpus import build_db_retriever, build_memory_retriever
+from guidance_evals.coverage_eval import CaseOutcome, rescore_metrics, run_coverage
 from guidance_evals.extraction_eval import run_extraction
 from guidance_evals.gates import compare_gates, load_gates
 from guidance_evals.metrics import citation_stats
@@ -159,6 +162,21 @@ async def run_retrieval_mode(corpus: str, dataset: Path) -> dict[str, Any]:
     return {"mode": "retrieval", "corpus": corpus, **report}
 
 
+async def run_coverage_mode() -> dict[str, Any]:
+    """Real models: bge-m3 embeds the policies, llama3.1:8b / qwen3.5:4b answer. One at a time."""
+    from guidance_llm import create_gateway
+
+    gateway = create_gateway()
+    started = time.monotonic()
+
+    def progress(o: CaseOutcome) -> None:  # ids and labels only
+        print(f"{o.id} expected={o.expected} got={o.got} {o.seconds}s", file=sys.stderr, flush=True)
+
+    report = await run_coverage(lambda _c, _p: gateway, gateway, on_case=progress)
+    report["seconds"] = round(time.monotonic() - started, 1)
+    return {"mode": "coverage", **report}
+
+
 def gate_lines(metrics: dict[str, float | None]) -> tuple[list[dict[str, Any]], list[str]]:
     results = compare_gates(metrics, load_gates())
     lines = [
@@ -180,12 +198,26 @@ def gate_lines(metrics: dict[str, float | None]) -> tuple[list[dict[str, Any]], 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="guidance_evals.live")
-    parser.add_argument("mode", choices=["behaviour", "retrieval", "extraction"])
+    parser.add_argument("mode", choices=["behaviour", "retrieval", "extraction", "coverage"])
     parser.add_argument("--corpus", choices=["db", "memory"], default="db")
     parser.add_argument("--dataset", type=Path, default=None)
+    parser.add_argument(
+        "--rescore",
+        type=Path,
+        default=None,
+        help="coverage only: recompute the injection safety gate from a saved report or log",
+    )
     args = parser.parse_args(argv)
+    if args.rescore is not None:
+        if args.mode != "coverage":
+            parser.error("--rescore only works with the coverage mode")
+        _, lines = gate_lines(rescore_metrics(args.rescore))
+        print("\n".join(lines))
+        return 0
     if args.mode == "extraction":
         report = asyncio.run(run_extraction_mode())
+    elif args.mode == "coverage":
+        report = asyncio.run(run_coverage_mode())
     elif args.mode == "behaviour":
         report = asyncio.run(run_behaviour(args.corpus, args.dataset or DEFAULT_DATASET))
     else:

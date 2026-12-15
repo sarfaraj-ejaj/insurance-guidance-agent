@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "claims": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding": {"type": "integer", "minimum": 0},
+          "text": {"type": "string", "minLength": 1}
+        },
+        "required": ["finding", "text"],
+        "additionalProperties": false
+      }
+    },
+    "next_steps": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
+  },
+  "required": ["claims", "next_steps"],
+  "additionalProperties": false
+}

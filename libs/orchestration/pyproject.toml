@@ -10,6 +10,7 @@ dependencies = [
   "guidance-safety",
   "guidance-retrieval",
   "guidance-db",
+  "guidance-reasoning",
 ]
 
 [tool.uv.sources]
@@ -19,6 +20,7 @@ guidance-llm = { workspace = true }
 guidance-safety = { workspace = true }
 guidance-retrieval = { workspace = true }
 guidance-db = { workspace = true }
+guidance-reasoning = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

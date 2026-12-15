@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "found": {"type": "boolean"},
+    "passage_id": {"type": "string"},
+    "quote": {"type": "string"}
+  },
+  "required": ["found", "passage_id", "quote"],
+  "additionalProperties": false
+}
