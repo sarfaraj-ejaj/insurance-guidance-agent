@@ -7,6 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from auth_helpers import make_settings
 from guidance_api.documents import DocumentDeps, get_document_deps
 from guidance_api.private_app import create_private_app
 from guidance_core.settings import get_settings
@@ -55,7 +56,7 @@ async def test_two_users_are_isolated_end_to_end(
     _, app_url = migrated_db
     engine = make_engine(app_url)
     blobs = LocalBlobStore(tmp_path / "blobs")
-    app = create_private_app()
+    app = create_private_app(settings=make_settings(allow_stub_identity=True))
     deps = DocumentDeps(PgDocumentStore(engine), PgJobQueue(engine), blobs)
     app.dependency_overrides[get_document_deps] = lambda: deps
     a = {"X-Test-User-Id": "user-a", "Content-Type": "application/pdf"}

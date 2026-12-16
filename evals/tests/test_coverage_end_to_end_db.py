@@ -7,13 +7,11 @@ Models are scripted (FakeGateway-style, 1024-dim vectors); only the stores and w
 """
 
 import json
+from collections.abc import Callable
 
-import httpx
 import pytest
+from authsupport import PDF, AuthRig, fake_phone
 from dbsupport import Stack, Wide1024Gateway
-from guidance_api.documents import DocumentDeps, get_document_deps
-from guidance_api.private_app import create_private_app
-from guidance_api.private_chat import get_private_chat_deps
 from guidance_evals.coverage_eval import (
     EVAL_CLOCK,
     CoverageCase,
@@ -27,9 +25,6 @@ from guidance_orchestration.private_chat import PrivateDeps
 from guidance_worker import run_once
 
 pytestmark = pytest.mark.db
-
-A, B = {"X-Test-User-Id": "user-a"}, {"X-Test-User-Id": "user-b"}
-PDF = {"Content-Type": "application/pdf"}
 
 
 def case_for(policy: CoveragePolicy, index: int, kind: str) -> CoverageCase:
@@ -47,7 +42,9 @@ def leaked(text: str, strings: list[str]) -> list[str]:
     return [s for s in strings if " ".join(s.split()).casefold() in flat]
 
 
-async def test_upload_process_ask_and_user_b_sees_nothing(stack: Stack) -> None:
+async def test_upload_process_ask_and_user_b_sees_nothing(
+    stack: Stack, make_rig: Callable[..., AuthRig]
+) -> None:
     # silent policy: 3 passages (schedule, coverage, exclusions), all within the retrieval k
     pol_a = coverage_policy("silent", 0)
     pol_b = coverage_policy("exclusion_only", 1)
@@ -76,14 +73,13 @@ async def test_upload_process_ask_and_user_b_sees_nothing(stack: Stack) -> None:
             clock=lambda: EVAL_CLOCK,
         )
 
-    current = {"deps": deps_for(chat_a)}
-    app = create_private_app()
-    docs = DocumentDeps(stack.docs, stack.queue, stack.blobs)
-    app.dependency_overrides[get_document_deps] = lambda: docs
-    app.dependency_overrides[get_private_chat_deps] = lambda: current["deps"]
+    rig = make_rig()
+    rig.set_chat(deps_for(chat_a))
     question = {"question": pol_a.questions[q_a].text}
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+    async with rig.client() as c:
+        A = (await rig.login(c, fake_phone(1))).h  # noqa: N806 (real sessions, not the stub)
+        B = (await rig.login(c, fake_phone(2))).h  # noqa: N806
         up_a = await c.post("/v1/documents?kind=policy", content=pol_a.pdf, headers={**A, **PDF})
         up_b = await c.post("/v1/documents?kind=policy", content=pol_b.pdf, headers={**B, **PDF})
         assert (up_a.status_code, up_b.status_code) == (202, 202)
@@ -109,7 +105,7 @@ async def test_upload_process_ask_and_user_b_sees_nothing(stack: Stack) -> None:
         assert any(s in ra.text for s in strings)  # positive control: the canaries are visible to A
 
         # B: same question, then pointing straight at A's document id
-        current["deps"] = deps_for(chat_b)
+        rig.set_chat(deps_for(chat_b))
         responses = [
             await c.post("/v1/private/chat", json=question, headers=B),
             await c.post("/v1/private/chat", json={**question, "document_ids": [doc_a]}, headers=B),

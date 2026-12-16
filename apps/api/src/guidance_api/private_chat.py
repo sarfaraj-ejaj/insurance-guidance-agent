@@ -23,7 +23,7 @@ from guidance_orchestration.private_chat import PrivateDeps, answer_private_ques
 from pydantic import BaseModel, Field, StringConstraints
 
 from guidance_api.chat import ChatResponse
-from guidance_api.documents import UserId
+from guidance_api.deps import UserId
 
 log = get_logger("guidance_api")
 

@@ -4,6 +4,7 @@ version = "0.0.0"
 description = "HTTP apps (public and private) for the insurance guidance agent"
 requires-python = ">=3.12"
 dependencies = [
+  "guidance-auth",
   "guidance-core",
   "guidance-db",
   "guidance-documents",
@@ -23,6 +24,7 @@ build-backend = "hatchling.build"
 packages = ["src/guidance_api"]
 
 [tool.uv.sources]
+guidance-auth = { workspace = true }
 guidance-core = { workspace = true }
 guidance-db = { workspace = true }
 guidance-documents = { workspace = true }

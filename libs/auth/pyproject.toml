@@ -1,0 +1,23 @@
+[project]
+name = "guidance-auth"
+version = "0.0.0"
+description = "Pure OTP login logic: phone normalisation, code and token hashing, rate-limit and session decisions, OTP sender interface"
+requires-python = ">=3.12"
+dependencies = ["guidance-core"]
+
+[tool.uv.sources]
+guidance-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/guidance_auth"]
+
+[tool.pytest.ini_options]
+addopts = "-q --strict-markers -m 'not db and not ollama'"
+markers = [
+  "db: needs Postgres (run with -m db)",
+  "ollama: needs a local Ollama (run with -m ollama)",
+]

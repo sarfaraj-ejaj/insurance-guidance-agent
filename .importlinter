@@ -11,6 +11,7 @@ root_packages =
     guidance_ingestion
     guidance_documents
     guidance_reasoning
+    guidance_auth
     guidance_orchestration
     guidance_api
     guidance_worker
@@ -22,7 +23,7 @@ type = layers
 layers =
     guidance_api | guidance_worker
     guidance_orchestration
-    guidance_knowledge | guidance_retrieval | guidance_safety | guidance_ingestion | guidance_documents | guidance_reasoning
+    guidance_knowledge | guidance_retrieval | guidance_safety | guidance_ingestion | guidance_documents | guidance_reasoning | guidance_auth
     guidance_llm | guidance_db
     guidance_domain
     guidance_core
@@ -39,14 +40,17 @@ source_modules =
 forbidden_modules =
     guidance_db.session
     guidance_db.migrate
+    guidance_db.auth_store
+    guidance_auth
 # knowledge_store reuses engine helpers from session.py; the hard guarantee is the
 # guidance_public role (SELECT on knowledge_passage only), proven by libs/db tests.
 ignore_imports =
     guidance_db.knowledge_store -> guidance_db.session
 
 [importlinter:contract:libs-independent]
-name = llm_gateway and db do not import each other
+name = llm_gateway, db and auth do not import each other
 type = independence
 modules =
     guidance_llm
     guidance_db
+    guidance_auth

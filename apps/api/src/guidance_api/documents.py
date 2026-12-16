@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Protocol
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Request
 from guidance_core import GuidanceError, NotFoundError, get_logger, get_settings
 from guidance_db import PgDocumentStore, PgJobQueue
 from guidance_db.session import get_engine
@@ -26,17 +26,13 @@ from guidance_documents import (
 )
 from pydantic import BaseModel
 
+from guidance_api.deps import UserId
+
 log = get_logger("guidance_api")
 
-_USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _DOC_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _FIELDS_VISIBLE = {DocStatus.READY, DocStatus.NEEDS_REVIEW}
 UNAVAILABLE = "The document service is temporarily unavailable. Please try again later."
-
-
-class UnauthenticatedError(GuidanceError):
-    code = "unauthenticated"
-    status = 401
 
 
 class DocumentServiceUnavailableError(GuidanceError):
@@ -90,16 +86,6 @@ def get_document_deps() -> DocumentDeps:
     return _deps_cache[0]
 
 
-def current_user_id(x_test_user_id: Annotated[str | None, Header()] = None) -> str:
-    """STUB identity (Slice 4 replaces it). Refused outside local and test environments."""
-    if get_settings().env not in ("local", "test"):
-        raise UnauthenticatedError("Authentication is required.")
-    if x_test_user_id is None or _USER_ID.fullmatch(x_test_user_id) is None:
-        raise UnauthenticatedError("Authentication is required.")
-    return x_test_user_id
-
-
-UserId = Annotated[str, Depends(current_user_id)]
 Deps = Annotated[DocumentDeps, Depends(get_document_deps)]
 
 

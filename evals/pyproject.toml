@@ -17,6 +17,8 @@ dependencies = [
   "guidance-ingestion",
   "guidance-worker",
   "guidance-api",
+  "guidance-auth",
+  "guidance-reasoning",
 ]
 
 [dependency-groups]
@@ -35,6 +37,8 @@ guidance-documents = { workspace = true }
 guidance-ingestion = { workspace = true }
 guidance-worker = { workspace = true }
 guidance-api = { workspace = true }
+guidance-auth = { workspace = true }
+guidance-reasoning = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

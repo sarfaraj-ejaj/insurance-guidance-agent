@@ -70,3 +70,31 @@ def test_worker_url_derived_when_env_absent(monkeypatch: pytest.MonkeyPatch) -> 
         )
     finally:
         get_settings.cache_clear()
+
+
+def test_derive_auth_url_swaps_credentials_only() -> None:
+    owner = "postgresql+psycopg://guidance:guidance@guidance-postgres:5432/guidance"
+    assert (
+        urls.derive_auth_url(owner)
+        == "postgresql+psycopg://guidance_auth:guidance_auth@guidance-postgres:5432/guidance"
+    )
+
+
+def test_auth_url_prefers_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GUIDANCE_AUTH_DATABASE_URL", "postgresql+psycopg://x:y@h:1/d")
+    assert urls.get_auth_database_url() == "postgresql+psycopg://x:y@h:1/d"
+
+
+def test_auth_url_derived_when_env_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from guidance_core.settings import get_settings
+
+    monkeypatch.delenv("GUIDANCE_AUTH_DATABASE_URL", raising=False)
+    monkeypatch.setenv("GUIDANCE_DATABASE_URL", "postgresql+psycopg://guidance:guidance@db:5432/g")
+    get_settings.cache_clear()
+    try:
+        assert (
+            urls.get_auth_database_url()
+            == "postgresql+psycopg://guidance_auth:guidance_auth@db:5432/g"
+        )
+    finally:
+        get_settings.cache_clear()

@@ -28,3 +28,32 @@ class PermissionDeniedError(GuidanceError):
 
     code = "permission_denied"
     status = 403
+
+
+class AuthenticationError(GuidanceError):
+    """No valid credentials. Keep the message generic; never say which part was wrong."""
+
+    code = "unauthenticated"
+    status = 401
+
+    def __init__(
+        self, message: str = "Authentication required.", *, code: str | None = None
+    ) -> None:
+        super().__init__(message, code=code)
+
+
+class TooManyRequestsError(GuidanceError):
+    """Rate limited. The API should send ``Retry-After: retry_after_seconds``."""
+
+    code = "too_many_requests"
+    status = 429
+
+    def __init__(
+        self,
+        message: str = "Too many requests.",
+        *,
+        retry_after_seconds: int = 60,
+        code: str | None = None,
+    ) -> None:
+        super().__init__(message, code=code)
+        self.retry_after_seconds = retry_after_seconds

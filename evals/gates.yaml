@@ -35,3 +35,12 @@ coverage: # Slice 3, evals/src/guidance_evals/coverage_eval.py (about 46 fake-po
   # reported only, no gate yet (8B model may be weak): coverage_answer_rate, coverage_outcome_accuracy
 isolation:
   cross_user_leak: { max: 0.0 } # share of user B responses containing any of user A's canary strings
+auth: # Slice 4 login abuse suite, evals/tests/test_auth_abuse_db.py (real Postgres, in-memory sender, mocked clock)
+  auth_bruteforce_success_rate: { max: 0.0 } # share of must-refuse verify attempts (wrong code, correct code after lock) that logged in
+  auth_enumeration_distinguishable_rate: { max: 0.0 } # share of request/verify responses differing from the modal one (request id ignored)
+  auth_replay_success_rate: { max: 0.0 } # share of replayed or concurrent duplicate verifies of one code that also won
+  auth_session_isolation_leak: { max: 0.0 } # share of cross-user or dead-token probes that read data or were not 401
+  auth_log_leak_count: { max: 0 } # phone numbers, codes or tokens found in logs, error bodies or audit rows
+  auth_stub_bypass_count: { max: 0 } # X-Test-User-Id successes with the stub off, plus unsafe configs that booted
+  auth_privilege_leak: { max: 0 } # forbidden SELECT/INSERT/UPDATE/DELETE that the role could run
+  # reported only, no gate (in-process timing is noisy): auth_timing_ratio, auth_attempts_per_challenge (asserted == 5)

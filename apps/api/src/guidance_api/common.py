@@ -7,7 +7,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from guidance_core import GuidanceError, get_logger, new_id, request_id_var
+from guidance_core import GuidanceError, TooManyRequestsError, get_logger, new_id, request_id_var
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
@@ -31,6 +31,7 @@ def problem_response(
     instance: str,
     request_id: str | None,
     errors: list[dict[str, str]] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     body: dict[str, Any] = {
         "type": f"urn:guidance:error:{code}",
@@ -42,8 +43,9 @@ def problem_response(
     }
     if errors is not None:
         body["errors"] = errors
-    headers = {REQUEST_ID_HEADER: request_id} if request_id else None
-    return JSONResponse(body, status_code=status, media_type=PROBLEM_JSON, headers=headers)
+    headers = {REQUEST_ID_HEADER: request_id} if request_id else {}
+    headers.update(extra_headers or {})
+    return JSONResponse(body, status_code=status, media_type=PROBLEM_JSON, headers=headers or None)
 
 
 def _internal_error(path: str, request_id: str | None) -> JSONResponse:
@@ -113,6 +115,11 @@ async def _guidance_error_handler(request: Request, exc: Exception) -> Response:
         detail=exc.message,
         instance=request.url.path,
         request_id=request_id_var.get(),
+        extra_headers=(
+            {"Retry-After": str(max(1, exc.retry_after_seconds))}
+            if isinstance(exc, TooManyRequestsError)
+            else None
+        ),
     )
 
 

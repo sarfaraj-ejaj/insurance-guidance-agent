@@ -3,12 +3,11 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
-from guidance_api import documents as docs
+from auth_helpers import FakeAuthStore, make_settings, stub_app
 from guidance_api import private_chat as pc
 from guidance_api.private_app import create_private_app
 from guidance_api.private_chat import get_private_chat_deps
@@ -71,7 +70,7 @@ def make_app(replies: list[Any]) -> tuple[Any, ScopedRetriever, FakeGateway]:
     gw = FakeGateway(replies)
     retriever = ScopedRetriever({"user-a": [passage("p1", DOC_A)]})
     deps = PrivateDeps(gw, retriever, Fields(), clock=lambda: datetime(2026, 12, 14, tzinfo=UTC))
-    app = create_private_app()
+    app = stub_app()
     app.dependency_overrides[get_private_chat_deps] = lambda: deps
     return app, retriever, gw
 
@@ -174,12 +173,9 @@ async def test_missing_or_bad_identity_is_401(headers: dict[str, str]) -> None:
     assert not retriever.calls
 
 
-@pytest.mark.parametrize("env_name", ["staging", "prod"])
-async def test_stub_identity_refused_outside_local_and_test(
-    monkeypatch: pytest.MonkeyPatch, env_name: str
-) -> None:
+async def test_stub_identity_ignored_unless_explicitly_enabled() -> None:
     app, retriever, _ = make_app([])
-    monkeypatch.setattr(docs, "get_settings", lambda: SimpleNamespace(env=env_name))
+    app = create_private_app(settings=make_settings(), auth_store=FakeAuthStore())
     r = await post(app, {"question": "Covered?"})
     assert r.status_code == 401 and not retriever.calls
 
@@ -214,7 +210,7 @@ async def test_default_wiring_failure_is_503(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(pc, "_build_deps", boom)
     monkeypatch.setattr(pc, "_deps_cache", [])
-    r = await post(create_private_app(), {"question": "Covered?"})
+    r = await post(stub_app(), {"question": "Covered?"})
     assert r.status_code == 503 and "hunter2" not in r.text
 
 

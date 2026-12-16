@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from auth_helpers import make_settings
 from guidance_api.private_app import create_private_app
 from guidance_api.private_chat import get_private_chat_deps
 from guidance_core.settings import get_settings
@@ -79,7 +80,7 @@ async def test_user_b_never_sees_user_a_policy(migrated_db: tuple[str, str]) -> 
         PgFieldsProvider(docs),
         clock=lambda: datetime(2026, 12, 14, tzinfo=UTC),
     )
-    app = create_private_app()
+    app = create_private_app(settings=make_settings(allow_stub_identity=True))
     app.dependency_overrides[get_private_chat_deps] = lambda: deps
     body = {"question": QUESTION}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:

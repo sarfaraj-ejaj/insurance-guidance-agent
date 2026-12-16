@@ -37,6 +37,24 @@ def get_public_database_url() -> str:
     return derive_public_url(get_settings().database_url)
 
 
+AUTH_ROLE = "guidance_auth"
+AUTH_PASSWORD = "guidance_auth"  # local development only  # noqa: S105
+
+
+def derive_auth_url(owner_url: str) -> str:
+    """Same server and database as the owner URL, but the identity (login) role."""
+    url = make_url(owner_url).set(username=AUTH_ROLE, password=AUTH_PASSWORD)
+    return url.render_as_string(hide_password=False)
+
+
+def get_auth_database_url() -> str:
+    """URL the auth store connects with (the only role that can read identity tables)."""
+    explicit = os.environ.get("GUIDANCE_AUTH_DATABASE_URL")
+    if explicit:
+        return explicit
+    return derive_auth_url(get_settings().database_url)
+
+
 WORKER_ROLE = "guidance_worker"
 WORKER_PASSWORD = "guidance_worker"  # local development only  # noqa: S105
 

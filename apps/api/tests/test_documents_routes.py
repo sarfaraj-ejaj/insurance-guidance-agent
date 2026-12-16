@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from auth_helpers import FakeAuthStore, make_settings, stub_app
 from guidance_api import documents as docs
 from guidance_api.documents import DocumentDeps, get_document_deps
 from guidance_api.private_app import create_private_app
@@ -103,7 +104,7 @@ def env() -> SimpleNamespace:
 
 @pytest.fixture
 def app(env: SimpleNamespace):
-    a = create_private_app()
+    a = stub_app()
     deps = DocumentDeps(env.store, env.queue, env.blobs, UploadLimits(max_bytes=5000, max_pages=3))
     a.dependency_overrides[get_document_deps] = lambda: deps
     return a
@@ -222,21 +223,14 @@ async def test_missing_or_malformed_identity_is_401(app, env, headers) -> None:
     assert not env.blobs.data
 
 
-@pytest.mark.parametrize("env_name", ["staging", "prod"])
-async def test_stub_identity_refused_outside_local_and_test(
-    app, monkeypatch: pytest.MonkeyPatch, env_name: str
-) -> None:
-    monkeypatch.setattr(docs, "get_settings", lambda: SimpleNamespace(env=env_name))
-    async with client(app) as c:
+async def test_stub_identity_ignored_unless_explicitly_enabled(env) -> None:
+    a = create_private_app(settings=make_settings(), auth_store=FakeAuthStore())
+    deps = DocumentDeps(env.store, env.queue, env.blobs)
+    a.dependency_overrides[get_document_deps] = lambda: deps
+    async with client(a) as c:
         r = await c.get("/v1/documents", headers=H)
     assert r.status_code == 401
     assert r.headers["content-type"].startswith("application/problem+json")
-
-
-async def test_stub_identity_allowed_in_test_env(app, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(docs, "get_settings", lambda: SimpleNamespace(env="test"))
-    async with client(app) as c:
-        assert (await c.get("/v1/documents", headers=H)).status_code == 200
 
 
 async def test_get_fields_visible_only_when_ready_or_needs_review(app, env) -> None:
@@ -355,6 +349,6 @@ async def test_default_wiring_failure_is_503(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(docs, "_build_deps", boom)
     monkeypatch.setattr(docs, "_deps_cache", [])
-    async with client(create_private_app()) as c:
+    async with client(stub_app()) as c:
         r = await c.get("/v1/documents", headers=H)
     assert r.status_code == 503 and "hunter2" not in r.text
