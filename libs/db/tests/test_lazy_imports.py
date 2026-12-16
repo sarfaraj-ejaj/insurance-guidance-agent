@@ -3,7 +3,7 @@
 import subprocess
 import sys
 
-LAZY = ("guidance_db.auth_store", "guidance_db.document_store")
+LAZY = ("guidance_db.auth_store", "guidance_db.document_store", "guidance_db.claim_store")
 
 
 def _run(code: str) -> None:
@@ -28,6 +28,9 @@ def test_from_import_loads_on_demand() -> None:
         "assert 'guidance_db.document_store' not in sys.modules\n"
         "from guidance_db import PgDocumentStore, worker_engine\n"
         "assert 'guidance_db.document_store' in sys.modules\n"
+        "assert 'guidance_db.claim_store' not in sys.modules\n"
+        "from guidance_db import PgClaimStore, ClaimLimitExceeded\n"
+        "assert 'guidance_db.claim_store' in sys.modules\n"
     )
 
 

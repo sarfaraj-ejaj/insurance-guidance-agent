@@ -13,6 +13,7 @@ from guidance_auth import ConsoleOtpSender, InMemoryOtpSender, OtpSender, assert
 from guidance_core import Settings, SettingsError, get_settings
 
 from guidance_api.auth import router as auth_router
+from guidance_api.claims import router as claims_router
 from guidance_api.common import build_app
 from guidance_api.deps import DEV_ENVS, LOCAL_ORIGINS, AuthRuntime, AuthStoreLike, utc_now
 from guidance_api.documents import router as documents_router
@@ -52,6 +53,7 @@ def create_private_app(
     app.include_router(auth_router)
     app.include_router(documents_router)
     app.include_router(private_chat_router)
+    app.include_router(claims_router)
     return app
 
 

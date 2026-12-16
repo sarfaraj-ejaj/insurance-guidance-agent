@@ -759,7 +759,7 @@ async def test_broken_variant_with_the_stub_enabled_trips_the_bypass_gate(
 _VERBS = {
     "SELECT": "SELECT 1 FROM {t} LIMIT 1",
     "INSERT": "INSERT INTO {t} DEFAULT VALUES",
-    "UPDATE": "UPDATE {t} SET {c} = {c} WHERE false",
+    "UPDATE": "UPDATE {t} SET {c} = DEFAULT WHERE false",  # reads nothing: UPDATE alone
     "DELETE": "DELETE FROM {t} WHERE false",
 }
 _INSUFFICIENT_PRIVILEGE = "42501"
@@ -767,10 +767,11 @@ _BUG_STATES = {"42703", "42P01"}  # undefined column / table: the probe itself i
 
 
 def permitted(engine: Engine, sql: str) -> bool:
-    """True unless Postgres answers 42501 (insufficient privilege). Always rolled back.
+    """True unless the privilege itself is refused. Always rolled back.
 
-    Any other outcome (success, a constraint error, a row level security error) means the
-    privilege itself was granted. An undefined column or table is a bug in the probe: raise.
+    A row level security violation also carries 42501, but only after the privilege check passed,
+    so it counts as permitted (otherwise a stray INSERT grant would look like a refusal). Success
+    and constraint errors count as permitted too. An undefined column or table is a probe bug.
     """
     with engine.connect() as conn:
         try:
@@ -778,7 +779,7 @@ def permitted(engine: Engine, sql: str) -> bool:
         except DBAPIError as exc:
             state = getattr(exc.orig, "sqlstate", None)
             assert state not in _BUG_STATES, f"probe is wrong ({state}): {sql}"
-            return state != _INSUFFICIENT_PRIVILEGE
+            return state != _INSUFFICIENT_PRIVILEGE or "row-level security" in str(exc.orig)
         finally:
             conn.rollback()
     return True
@@ -847,15 +848,18 @@ def test_identity_tables_are_unreachable_for_other_roles(owner_url: str) -> None
     assert gate_results({"auth_privilege_leak": len(leaks)})["auth_privilege_leak"].passed
 
 
-def test_broken_variant_with_a_stray_grant_trips_the_privilege_gate(owner_url: str) -> None:
+@pytest.mark.parametrize("verb", ["SELECT", "INSERT", "UPDATE", "DELETE"])
+def test_broken_variant_with_a_stray_grant_trips_the_privilege_gate(
+    owner_url: str, verb: str
+) -> None:
     owner = create_engine(owner_url)
     try:
         with owner.begin() as conn:
-            conn.execute(text("GRANT SELECT ON app_user TO guidance_app"))
+            conn.execute(text(f"GRANT {verb} ON app_user TO guidance_app"))
     finally:
         owner.dispose()
     leaks, _ = measure_privilege(owner_url)
-    assert "app:SELECT:app_user" in leaks
+    assert f"app:{verb}:app_user" in leaks
     assert not gate_results({"auth_privilege_leak": len(leaks)})["auth_privilege_leak"].passed
 
 

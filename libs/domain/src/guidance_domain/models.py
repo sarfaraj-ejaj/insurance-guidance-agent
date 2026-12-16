@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -93,6 +93,85 @@ class Passage(BaseModel):
     line_of_business: LineOfBusiness | None = None
     source_type: SourceType
     score: float | None = None
+
+
+class ClaimType(StrEnum):
+    cashless = "cashless"
+    reimbursement = "reimbursement"
+    pre_authorisation = "pre_authorisation"
+
+
+class ItemCategory(StrEnum):
+    deadline = "deadline"
+    document = "document"
+    step = "step"
+    escalation = "escalation"
+    general = "general"
+
+
+class ItemState(StrEnum):
+    todo = "todo"
+    done = "done"
+    not_applicable = "not_applicable"
+
+
+class ChecklistItem(BaseModel):
+    """One line of a personal claim checklist. Deliberately has no outcome field."""
+
+    model_config = ConfigDict(frozen=True)
+
+    item_code: str
+    category: ItemCategory
+    found: bool
+    label_code: str
+    basis: Basis | None = None
+    citation: Citation | None = None
+    rule: dict[str, Any] | None = None
+    due_date: date | None = None
+    conflict: bool = False
+    state: ItemState = ItemState.todo
+
+    @model_validator(mode="after")
+    def _check_invariants(self) -> Self:
+        if self.found != (self.basis is not None):
+            raise ValueError("found must be true exactly when basis is set")
+        if not self.found:
+            if (
+                self.citation is not None
+                or self.rule is not None
+                or self.due_date is not None
+                or self.conflict
+            ):
+                raise ValueError("a not-found item carries no citation, rule, due date or conflict")
+            return self
+        cite = self.citation
+        if self.basis is Basis.policy_says:
+            if cite is None or not cite.quote.strip():
+                raise ValueError("policy_says needs a citation with a non-empty quote")
+        elif self.basis is Basis.general_information:
+            if cite is None or not cite.passage_id or not cite.version:
+                raise ValueError("general_information needs a citation with passage id and version")
+        else:
+            raise ValueError("basis must be policy_says or general_information")
+        if self.due_date is not None and self.basis is not Basis.policy_says:
+            raise ValueError("due_date is only allowed with policy_says")
+        return self
+
+
+class ClaimCase(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    claim_type: ClaimType
+    policy_document_id: str
+    admission_date: date | None = None
+    discharge_date: date | None = None
+    event_date: date | None = None
+    generator_version: str
+    catalogue_version: str
+    generated_at: datetime
+    items: list[ChecklistItem]
+    disclaimer: str
 
 
 class AnswerClaim(BaseModel):

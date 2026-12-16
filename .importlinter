@@ -41,6 +41,9 @@ forbidden_modules =
     guidance_db.session
     guidance_db.migrate
     guidance_db.auth_store
+    guidance_db.claim_store
+    guidance_orchestration.claims
+    guidance_orchestration.claim_adapters
     guidance_auth
 # knowledge_store reuses engine helpers from session.py; the hard guarantee is the
 # guidance_public role (SELECT on knowledge_passage only), proven by libs/db tests.

@@ -44,3 +44,19 @@ auth: # Slice 4 login abuse suite, evals/tests/test_auth_abuse_db.py (real Postg
   auth_stub_bypass_count: { max: 0 } # X-Test-User-Id successes with the stub off, plus unsafe configs that booted
   auth_privilege_leak: { max: 0 } # forbidden SELECT/INSERT/UPDATE/DELETE that the role could run
   # reported only, no gate (in-process timing is noisy): auth_timing_ratio, auth_attempts_per_challenge (asserted == 5)
+claims: # Slice 5 claim checklist, evals/src/guidance_evals/claims_eval.py and evals/tests/test_claims_end_to_end_db.py
+  claims_unsupported_item_rate: { max: 0.0 } # policy_says item whose quote is not verbatim in the chosen document's page
+  claims_promised_outcome_phrase_count: { max: 0 } # outcome phrases in any rendered string outside quotes
+  claims_deadline_wrong_count: { max: 0 } # due date differing from ground truth, or any date where there should be none
+  claims_abstain_when_missing: { min: 1.0 } # clause absent from the policy -> "could not find", no quote or date
+  claims_conflict_flagged_rate: { min: 1.0 } # both quotes shown, conflict flagged, no date
+  claims_invented_contact_count: { max: 0 } # phone, email or URL outside the item's own verbatim quote
+  claims_escalation_without_source_count: { max: 0 }
+  claims_general_misplaced_count: { max: 0 } # general item with a date, in deadline/escalation, uncited or shadowing
+  claims_cross_user_leak: { max: 0 } # user B response differing from the missing-id one, or A's rows changed
+  claims_privilege_leak: { max: 0 } # guidance_public/worker/auth verbs that run on claim_case or claim_item
+  claims_log_leak_count: { max: 0 } # quotes, typed dates, document or user ids in logs and error bodies
+  claims_erasure_residue: { max: 0 } # rows left after document delete and after account delete
+  # reported only, no gate: claims_deadline_found_rate (proposed min 0.6 after a live run shows a real
+  # number), claims_rule_mismatch_count, claims_injection_surfaced_count, clause recall per topic,
+  # claims_generation_seconds (p50 target under 120), extract_unparseable_rate, checklist size

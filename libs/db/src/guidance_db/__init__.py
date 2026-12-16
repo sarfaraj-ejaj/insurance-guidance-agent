@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         VerifyOutcome,
         auth_engine,
     )
+    from guidance_db.claim_store import ClaimLimitExceeded, PgClaimStore
     from guidance_db.document_store import (
         PgDocumentStore,
         PgJobQueue,
@@ -56,6 +57,7 @@ _LAZY: dict[str, str] = {
         ),
         "guidance_db.auth_store",
     ),
+    **dict.fromkeys(("ClaimLimitExceeded", "PgClaimStore"), "guidance_db.claim_store"),
     **dict.fromkeys(
         ("PgDocumentStore", "PgJobQueue", "PgPrivatePassageStore", "worker_engine"),
         "guidance_db.document_store",
@@ -73,7 +75,9 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "ClaimLimitExceeded",
     "PgAuthStore",
+    "PgClaimStore",
     "PurgeResult",
     "RequestCounts",
     "SessionRow",

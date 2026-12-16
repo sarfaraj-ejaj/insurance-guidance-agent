@@ -94,9 +94,11 @@ and the startup guard. Does not prove: that an operator cannot set a real produc
 **Privilege.** Connected as `guidance_app`, `guidance_public` and `guidance_worker`: SELECT, INSERT,
 UPDATE, DELETE on `app_user`, `otp_challenge`, `auth_session`, `auth_audit_event` (48 probes), and as
 `guidance_auth` the same four verbs on `document`, `document_field`, `private_passage`, `ingest_job`
-(16 probes). A statement counts as denied only on SQLSTATE 42501; everything else, including an
-error after the permission check, counts as a granted privilege (and an undefined column or table
-makes the test fail rather than pass). Controls: `guidance_auth` can read `app_user` and
+(16 probes). A statement counts as denied only when Postgres refuses the privilege itself: SQLSTATE
+42501 that is not a row level security violation (that error carries the same code but is raised
+after the privilege check, so it counts as granted). Success and other errors also count as granted,
+and an undefined column or table makes the test fail rather than pass. The `UPDATE` probe sets a
+column to `DEFAULT`, so it needs the `UPDATE` privilege alone. Controls: `guidance_auth` can read `app_user` and
 `guidance_app` can read `document`. Proves: the grants as migrated on a fresh database. Does not
 prove: a production database's grants (default privileges there depend on how it was provisioned).
 
@@ -115,8 +117,8 @@ Three deliberately broken variants run the same measuring code and are asserted 
 - A store that never locks a challenge (`NeverLockStore`): attempts allowed is no longer 5 and
   `auth_bruteforce_success_rate` > 0.
 - The stub identity switched on in the test environment: `auth_stub_bypass_count` > 0.
-- A stray `GRANT SELECT ON app_user TO guidance_app`: `app:SELECT:app_user` is found and
-  `auth_privilege_leak` > 0.
+- A stray grant on `app_user` to `guidance_app`, run once each for `SELECT`, `INSERT`, `UPDATE` and
+  `DELETE`: that verb is found and `auth_privilege_leak` > 0.
 
 For the other four gates there is no broken-system variant. Only the scoring code is shown to detect
 a planted problem (unit tests: a single odd response raises the distinguishable rate; the scanner
