@@ -9,7 +9,7 @@ vocabulary. Everything unsupported is dropped.
 import re
 from typing import Any
 
-from guidance_domain import Passage
+from guidance_domain import Passage, TextSource
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from guidance_reasoning.claim_catalogue import (
@@ -51,6 +51,7 @@ class VerifiedEvidence(BaseModel):
     document_id: str
     page: int | None
     quote: str
+    read_by: TextSource = TextSource.text_layer
 
 
 def parse_candidates(data: object) -> list[Candidate]:
@@ -126,6 +127,7 @@ def verify_candidates(cands: list[Candidate], passages: list[Passage]) -> list[V
                 document_id=passage.source_id,
                 page=_page(passage),
                 quote=quote,
+                read_by=passage.text_source,
             )
         )
     return out

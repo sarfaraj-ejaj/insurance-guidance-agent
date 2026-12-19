@@ -1,6 +1,7 @@
 """Pure domain models. No I/O."""
 
 from guidance_domain.models import (
+    CRITICAL_FIELDS,
     DEFAULT_DISCLAIMER,
     Answer,
     AnswerClaim,
@@ -10,17 +11,23 @@ from guidance_domain.models import (
     Citation,
     ClaimCase,
     ClaimType,
+    FieldAction,
+    FieldState,
     Intent,
     ItemCategory,
     ItemState,
     LineOfBusiness,
     Outcome,
+    PageQuality,
     Passage,
     SourceType,
     Support,
+    TextSource,
+    usable_value,
 )
 
 __all__ = [
+    "CRITICAL_FIELDS",
     "DEFAULT_DISCLAIMER",
     "Answer",
     "AnswerClaim",
@@ -30,12 +37,17 @@ __all__ = [
     "Citation",
     "ClaimCase",
     "ClaimType",
+    "FieldAction",
+    "FieldState",
     "Intent",
     "ItemCategory",
     "ItemState",
     "LineOfBusiness",
     "Outcome",
+    "PageQuality",
     "Passage",
     "SourceType",
     "Support",
+    "TextSource",
+    "usable_value",
 ]

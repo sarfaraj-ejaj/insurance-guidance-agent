@@ -309,13 +309,38 @@ class FakeStore:
         del self.rows[doc_id]
         return True
 
-    async def get_fields(self, user_id: str, doc_id: str) -> Rows:
+    async def set_status(
+        self, user_id: str, doc_id: str, status: str, error_code: str | None = None
+    ) -> bool:
+        return False
+
+    async def get_pages(self, user_id: str, doc_id: str) -> Rows:
+        return []
+
+    async def get_field_states(self, user_id: str, doc_id: str) -> Rows:
+        return []
+
+    async def add_confirmation(
+        self,
+        user_id: str,
+        doc_id: str,
+        name: str,
+        action: str,
+        value: str | None,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        raise LookupError
+
+    async def get_history(self, user_id: str, doc_id: str, name: str) -> Rows:
         return []
 
 
 class FakeQueue:
-    async def enqueue(self, user_id: str, doc_id: str) -> str:
+    async def enqueue(self, user_id: str, doc_id: str, *, mark_queued: bool = False) -> str:
         return "job"
+
+    async def has_open_job(self, user_id: str, doc_id: str) -> bool:
+        return False
 
 
 class FakeBlobs:

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from guidance_domain import Outcome, Passage, SourceType
+from guidance_domain import Outcome, PageQuality, Passage, SourceType, TextSource
 from pydantic import ValidationError
 
 from guidance_reasoning.models import Analysis, ClauseEffect, ClauseFinding
@@ -13,6 +13,14 @@ _LIMITING = {ClauseEffect.limits, ClauseEffect.waiting_period, ClauseEffect.cond
 MISSING_UNVERIFIED = "The policy text for this could not be verified."
 MISSING_CONFLICT = "The documents contain conflicting clauses on this."
 MISSING_NO_SUPPORT = "No verified clause supports the stated outcome."
+MISSING_SCAN_PERIOD = (
+    "The waiting period was read from a scan, so no date is worked out from it. "
+    "Check the clause against your original document."
+)
+MISSING_POOR_SCAN = (
+    "The only supporting text is from a page of your scan that was hard to read. "
+    "Check it against your original document."
+)
 
 
 def analysis_json_schema() -> dict[str, Any]:
@@ -110,21 +118,49 @@ def _downgrade(analysis: Analysis, findings: list[ClauseFinding], reason: str) -
     )
 
 
+def scan_block(outcome: Outcome, findings: list[ClauseFinding]) -> str | None:
+    """Why scanned text forces ``cannot_determine``, or ``None``.
+
+    A waiting period read by OCR is never used for dates, and pages that were hard to read never
+    alone support an outcome. Call again whenever the outcome is recomputed from the findings.
+    """
+    if any(
+        f.effect is ClauseEffect.waiting_period and f.read_by is TextSource.ocr for f in findings
+    ):
+        return MISSING_SCAN_PERIOD
+    if outcome is Outcome.cannot_determine:
+        return None
+    wanted = (
+        ClauseEffect.excludes if outcome is Outcome.appears_not_covered else ClauseEffect.covers
+    )
+    deciding = [f for f in findings if f.effect is wanted] or findings
+    if deciding and all(f.quality is not PageQuality.good for f in deciding):
+        return MISSING_POOR_SCAN
+    return None
+
+
 def verify_analysis(analysis: Analysis, passages: list[Passage]) -> Analysis:
     """Keep only findings whose quote is verbatim in a user-source passage, then never upgrade.
 
     The outcome is only ever downgraded (towards ``cannot_determine`` or to "with limits").
     """
-    texts: dict[str, list[str]] = {}
+    sources: dict[str, list[tuple[str, Passage]]] = {}
     for p in passages:
         if p.source_type in _USER_SOURCES:
-            texts.setdefault(p.id, []).append(_norm(p.text))
+            sources.setdefault(p.id, []).append((_norm(p.text), p))
 
     kept: list[ClauseFinding] = []
     for f in analysis.findings:
         quote = _norm(f.quote)
-        if quote and any(quote in t for t in texts.get(f.passage_id, [])):
-            kept.append(f)
+        hits = [p for text, p in sources.get(f.passage_id, []) if quote in text]
+        if quote and hits:
+            scanned = any(p.text_source is TextSource.ocr for p in hits)
+            poor = any(p.quality is not PageQuality.good for p in hits)
+            stamp = {
+                "read_by": TextSource.ocr if scanned else TextSource.text_layer,
+                "quality": PageQuality.poor if poor else PageQuality.good,
+            }
+            kept.append(f.model_copy(update=stamp))
 
     outcome = analysis.outcome
     if outcome is Outcome.cannot_determine:
@@ -141,6 +177,8 @@ def verify_analysis(analysis: Analysis, passages: list[Passage]) -> Analysis:
         outcome is Outcome.appears_not_covered and ClauseEffect.excludes not in effects
     ):
         return _downgrade(analysis, kept, MISSING_NO_SUPPORT)
+    if reason := scan_block(outcome, kept):
+        return _downgrade(analysis, kept, reason)
 
     if outcome is Outcome.appears_covered and effects & _LIMITING:
         outcome = Outcome.appears_covered_with_limits

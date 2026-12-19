@@ -173,6 +173,14 @@ class InMemoryPrivateRetriever:
             self._rows.append((user_id, row, v))
         return len(clauses)
 
+    def add_rows(self, user_id: str, document_id: str, rows: Sequence[Mapping[str, Any]]) -> int:
+        """Keep passage rows exactly as the worker stored them (``embedding``, ``text_source`` and
+        ``quality`` included), for scanned documents."""
+        for r in rows:
+            row = {k: v for k, v in r.items() if k != "embedding"}
+            self._rows.append((user_id, {**row, "document_id": document_id}, list(r["embedding"])))
+        return len(rows)
+
     async def search(
         self,
         user_id: str,

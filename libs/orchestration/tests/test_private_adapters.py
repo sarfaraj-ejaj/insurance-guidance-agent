@@ -27,9 +27,10 @@ class Store:
         self.calls.append(("vector", user_id))
         return [row("b", "d2", None, 0.8), row("a", "d1", 2, 0.7)]
 
-    async def get_fields(self, user_id, doc_id):  # noqa: ANN001, ANN201
+    async def get_field_states(self, user_id, doc_id):  # noqa: ANN001, ANN201
         self.calls.append(("fields", user_id))
-        return [{"name": "n", "value": "v", "page": 1, "quote": "q"}]
+        state = {"name": "n", "read_value": "v", "read_by": "text_layer", "confidence": None}
+        return [{**state, "action": None, "user_value": None, "version": 0, "page": 1}]
 
 
 def test_row_to_passage_encodes_document_and_page() -> None:
@@ -56,4 +57,5 @@ async def test_retriever_filters_document_ids() -> None:
 async def test_fields_provider_passes_user_id() -> None:
     store = Store()
     rows = await PgFieldsProvider(store).get_fields("u9", "d1")  # type: ignore[arg-type]
-    assert rows[0]["name"] == "n" and store.calls == [("fields", "u9")]
+    assert rows[0]["name"] == "n" and rows[0]["value"] == "v"
+    assert store.calls == [("fields", "u9")]

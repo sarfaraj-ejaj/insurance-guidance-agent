@@ -60,16 +60,18 @@ _ITEM_COLUMNS = (
     "conflict",
     "state",
     "done_at",
+    "text_source",
 )
 _ITEM_SELECT = "SELECT " + ", ".join(_ITEM_COLUMNS) + " FROM claim_item"  # noqa: S608
 _ITEM_REQUIRED = ("item_code", "category", "found", "label_code")
 _ITEM_INSERT = (
     "INSERT INTO claim_item (id, case_id, owner_user_id, position, item_code, category, found, "  # noqa: S608 (fixed fragments; values are bound)
     "label_code, basis, document_id, page, quote, document_sha256, knowledge_passage_id, "
-    "knowledge_version, rule, due_date, conflict, state, done_at) VALUES (:id, :case_id, :uid, "
+    "knowledge_version, rule, due_date, conflict, state, done_at, text_source) "
+    "VALUES (:id, :case_id, :uid, "
     ":position, :item_code, :category, :found, :label_code, :basis, :document_id, :page, :quote, "
     ":document_sha256, :knowledge_passage_id, :knowledge_version, CAST(:rule AS jsonb), "
-    ":due_date, :conflict, :state, :done_at)"
+    ":due_date, :conflict, :state, :done_at, :text_source)"
 )
 _STATES = ("todo", "done", "not_applicable")
 
@@ -114,6 +116,7 @@ def _item_params(
         "conflict": bool(item.get("conflict", False)),
         "state": state,
         "done_at": done_at,
+        "text_source": _opt_str(item.get("text_source")),
     }
 
 

@@ -26,7 +26,7 @@ def test_from_import_loads_on_demand() -> None:
         "from guidance_db import PgAuthStore, auth_engine, VerifyOutcome, derive_auth_url\n"
         "assert 'guidance_db.auth_store' in sys.modules\n"
         "assert 'guidance_db.document_store' not in sys.modules\n"
-        "from guidance_db import PgDocumentStore, worker_engine\n"
+        "from guidance_db import JobAlreadyOpen, PgDocumentStore, VersionConflict, worker_engine\n"
         "assert 'guidance_db.document_store' in sys.modules\n"
         "assert 'guidance_db.claim_store' not in sys.modules\n"
         "from guidance_db import PgClaimStore, ClaimLimitExceeded\n"

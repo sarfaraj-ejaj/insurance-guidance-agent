@@ -14,13 +14,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
-from guidance_domain import ClaimType
+from guidance_domain import ChecklistItem, ClaimType
 from guidance_reasoning import ClaimDates
 
 if TYPE_CHECKING:  # types only: importing the flow at runtime stays inside the builders below
     from guidance_orchestration.claims import ClaimPlanResult
 
 Row = dict[str, Any]
+Rows = list[Row]  # DocumentsLike has a `list` method that shadows the builtin
 
 
 class ClaimStoreLike(Protocol):
@@ -75,10 +76,14 @@ class DocumentsLike(Protocol):
 
     async def list(self, user_id: str) -> list[Row]: ...
 
+    async def get_pages(self, user_id: str, doc_id: str) -> Rows: ...
+
 
 GenerateFn = Callable[[str, ClaimType, list[str], ClaimDates], Awaitable["ClaimPlanResult"]]
 ItemRowsFn = Callable[..., list[dict[str, Any]]]
 CaseRowFn = Callable[..., dict[str, Any]]
+ItemFromRowFn = Callable[[Mapping[str, Any]], ChecklistItem]
+ScanNoticesFn = Callable[[Sequence[ChecklistItem], Sequence[Mapping[str, Any]]], list[str]]
 RecomputeFn = Callable[
     [Mapping[str, Mapping[str, object] | None], ClaimDates], dict[str, date | None]
 ]
@@ -86,17 +91,25 @@ RecomputeFn = Callable[
 
 @dataclass(frozen=True)
 class Mappers:
-    """The flow's own row builders (``item_rows``, ``case_row``, ``recompute_due_dates``)."""
+    """The flow's own row mappers and plan-level notices."""
 
     item_rows: ItemRowsFn
     case_row: CaseRowFn
     recompute: RecomputeFn
+    item_from_row: ItemFromRowFn
+    scan_notices: ScanNoticesFn
 
 
 def load_mappers() -> Mappers:
-    from guidance_orchestration.claims import case_row, item_rows, recompute_due_dates
+    from guidance_orchestration.claims import (
+        case_row,
+        claim_scan_notices,
+        item_from_row,
+        item_rows,
+        recompute_due_dates,
+    )
 
-    return Mappers(item_rows, case_row, recompute_due_dates)
+    return Mappers(item_rows, case_row, recompute_due_dates, item_from_row, claim_scan_notices)
 
 
 @dataclass

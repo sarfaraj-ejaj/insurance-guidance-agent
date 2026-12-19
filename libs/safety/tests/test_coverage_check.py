@@ -328,4 +328,5 @@ def test_codes_listed() -> None:
         "outcome_without_policy_claim",
         "policy_claim_without_citation",
         "calculated_without_inputs",
+        "missing_scan_notice",
     } == set(COVERAGE_VIOLATION_CODES)

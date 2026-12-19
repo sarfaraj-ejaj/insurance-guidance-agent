@@ -11,9 +11,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from guidance_domain import TextSource
 from guidance_llm import Message, ModelGateway, Task
 
-from guidance_ingestion.extract import ExtractedDocument
+from guidance_ingestion.extract import ExtractedDocument, PageText
 from guidance_ingestion.text import normalize
 
 log = logging.getLogger(__name__)
@@ -46,6 +47,9 @@ class FieldResult:
     value: str | None
     page: int | None
     quote: str | None
+    read_by: TextSource = TextSource.text_layer
+    confidence: float | None = None  # OCR only: the lowest word confidence in the value
+    bbox: tuple[float, float, float, float] | None = None  # OCR only: fractions of the page
 
 
 def _none(name: str) -> FieldResult:
@@ -116,6 +120,28 @@ def _plausible(name: str, value: str, quote: str) -> bool:
     return not (_PLACEHOLDER_VALUE.search(value) or _ILLUSTRATIVE.search(quote))
 
 
+def _find(needle: str, text: str, start: int = 0, end: int | None = None) -> re.Match[str] | None:
+    """``needle`` in ``text``, ignoring case and allowing any whitespace between its words."""
+    pattern = re.compile(r"\s+".join(map(re.escape, needle.split())), re.IGNORECASE)
+    return pattern.search(text, start, len(text) if end is None else end)
+
+
+def _locate(
+    page: PageText, value: str, quote: str
+) -> tuple[float | None, tuple[float, float, float, float] | None]:
+    """Confidence and box of the words that make up the value inside the quote."""
+    quoted = _find(quote, page.text)
+    found = _find(value, page.text, *quoted.span()) if quoted else None
+    if found is None:
+        return None, None
+    words = [w for w in page.words if w.start < found.end() and w.end > found.start()]
+    if not words:
+        return None, None
+    scores = [w.confidence for w in words if w.confidence is not None]
+    x0, y0, x1, y1 = zip(*(w.bbox for w in words), strict=True)
+    return min(scores, default=None), (min(x0), min(y0), max(x1), max(y1))
+
+
 def _verify(name: str, raw: object, doc: ExtractedDocument) -> FieldResult:
     if not isinstance(raw, dict):
         return _none(name)
@@ -129,10 +155,11 @@ def _verify(name: str, raw: object, doc: ExtractedDocument) -> FieldResult:
         return _none(name)
     if not _plausible(name, value_s, quote_s):
         return _none(name)
-    page_text = next((p.text for p in doc.pages if p.number == page), None)
-    if page_text is None or quote_s.casefold() not in normalize(page_text).casefold():
+    found = next((p for p in doc.pages if p.number == page), None)
+    if found is None or quote_s.casefold() not in normalize(found.text).casefold():
         return _none(name)
-    return FieldResult(name, value_s, page, quote_s)
+    confidence, bbox = _locate(found, value_s, quote_s)
+    return FieldResult(name, value_s, page, quote_s, found.source, confidence, bbox)
 
 
 async def extract_fields(

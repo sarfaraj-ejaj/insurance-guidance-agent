@@ -1,7 +1,12 @@
 """Coverage reasoning helpers (pure code, no model calls, no database)."""
 
 from guidance_reasoning.amounts import copay_share, parse_inr_amount, remaining_sum_insured
-from guidance_reasoning.analysis import analysis_json_schema, parse_analysis, verify_analysis
+from guidance_reasoning.analysis import (
+    analysis_json_schema,
+    parse_analysis,
+    scan_block,
+    verify_analysis,
+)
 from guidance_reasoning.claim_catalogue import CATALOGUE_VERSION, Topic, topics_for
 from guidance_reasoning.claim_deadlines import DeadlineRule, compute_due_date, parse_deadline
 from guidance_reasoning.claim_evidence import (
@@ -11,12 +16,20 @@ from guidance_reasoning.claim_evidence import (
     verify_candidates,
 )
 from guidance_reasoning.claim_plan import ClaimDates, GeneralHit, build_plan, due_dates_for
-from guidance_reasoning.claim_wording import WORDING_VERSION, RenderedItem, render
+from guidance_reasoning.claim_wording import (
+    SCAN_NOTICE,
+    UNREADABLE_PAGES_NOTICE,
+    WORDING_VERSION,
+    RenderedItem,
+    render,
+)
 from guidance_reasoning.dates import parse_date, waiting_period_end, waiting_period_served
 from guidance_reasoning.models import Analysis, ClauseEffect, ClauseFinding
 
 __all__ = [
     "CATALOGUE_VERSION",
+    "SCAN_NOTICE",
+    "UNREADABLE_PAGES_NOTICE",
     "WORDING_VERSION",
     "Analysis",
     "Candidate",
@@ -40,6 +53,7 @@ __all__ = [
     "parse_inr_amount",
     "remaining_sum_insured",
     "render",
+    "scan_block",
     "topics_for",
     "verify_analysis",
     "verify_candidates",

@@ -31,3 +31,5 @@ if (-not (Test-Path .wheelhouse\node\bin\node)) {
     tar -xf "$tmp\node.tar.xz" -C .wheelhouse\node --strip-components=1
 }
 Write-Host "wheelhouse ready: $((Get-ChildItem .wheelhouse -Filter *.whl).Count) wheels"
+# OCR system packages for the dev image (Slice 6).
+& (Join-Path $PSScriptRoot "ocr_debs.ps1")

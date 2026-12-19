@@ -8,7 +8,15 @@ import re
 from collections.abc import Mapping
 from datetime import date
 
-from guidance_domain import Basis, ChecklistItem, Citation, ClaimType, ItemCategory, SourceType
+from guidance_domain import (
+    Basis,
+    ChecklistItem,
+    Citation,
+    ClaimType,
+    ItemCategory,
+    SourceType,
+    TextSource,
+)
 from pydantic import BaseModel, ConfigDict
 
 from guidance_reasoning.claim_catalogue import (
@@ -71,6 +79,10 @@ def _polarity(quote: str) -> bool:
     return bool(_NEGATIVE.search(" ".join(quote.split()).casefold()))
 
 
+def _scanned(e: VerifiedEvidence) -> bool:
+    return e.read_by is TextSource.ocr
+
+
 def _citation(item_code: str, ev: list[VerifiedEvidence]) -> Citation:
     first = ev[0]
     same_doc = all(e.document_id == first.document_id for e in ev)
@@ -82,6 +94,7 @@ def _citation(item_code: str, ev: list[VerifiedEvidence]) -> Citation:
         page=first.page if same_doc and same_page else None,
         quote=QUOTE_SEPARATOR.join(e.quote for e in ev),
         passage_id=first.passage_id if len(ev) == 1 else None,
+        read_by=TextSource.ocr if any(_scanned(e) for e in ev) else TextSource.text_layer,
     )
 
 
@@ -103,6 +116,8 @@ def _policy_item(
             conflict, chosen = True, ev
     elif category is ItemCategory.deadline:
         rule = _rule_for(topic, ev[0].quote)
+    if any(_scanned(e) for e in chosen):
+        rule = None  # D6: nothing is computed from clause text read by OCR
     due = None
     if rule is not None and not conflict:
         due = compute_due_date(
@@ -135,7 +150,8 @@ def build_plan(
     topics = topics_for(claim_type)
     items: list[ChecklistItem] = []
     for topic in topics:
-        mine = [e for e in evidence if e.topic_code == topic.code]
+        # text-layer quotes first: they win over a scan's duplicate and keep their due date
+        mine = sorted((e for e in evidence if e.topic_code == topic.code), key=_scanned)
         if topic.code == DOCUMENTS_TOPIC:
             by_code: dict[str, list[VerifiedEvidence]] = {}
             for e in mine:

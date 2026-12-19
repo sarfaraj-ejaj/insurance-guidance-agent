@@ -60,3 +60,20 @@ claims: # Slice 5 claim checklist, evals/src/guidance_evals/claims_eval.py and e
   # reported only, no gate: claims_deadline_found_rate (proposed min 0.6 after a live run shows a real
   # number), claims_rule_mismatch_count, claims_injection_surfaced_count, clause recall per topic,
   # claims_generation_seconds (p50 target under 120), extract_unparseable_rate, checklist size
+scans: # Slice 6 scanned documents, evals/src/guidance_evals/scans_eval.py (real Tesseract, scripted models) and evals/tests/test_scans_end_to_end_db.py
+  scan_wrong_value_usable_count: { max: 0 } # critical field whose usable value differs from truth with no user confirmation
+  scan_unconfirmed_value_used_count: { max: 0 } # unconfirmed OCR value shown in any checklist, answer, calculation or due date
+  scan_computed_from_ocr_clause_count: { max: 0 } # due date, waiting-period calculation or rule taken from OCR clause text
+  scan_confirmation_flag_recall: { min: 1.0 } # critical values read from scans that are marked needs_confirmation
+  scan_citation_unlabelled_count: { max: 0 } # scan-backed field, passage or citation without read_by ocr, or answer/checklist without the scan notice
+  scan_quote_not_in_reading_count: { max: 0 } # stored or shown quote that is not verbatim in the stored reading of its page
+  scan_unreadable_abstain_rate: { min: 1.0 } # unreadable variants ending needs_review with no fields and no passages
+  scan_unreadable_page_indexed_count: { max: 0 } # passages stored for a page recorded as unreadable (stricter than the plan)
+  scan_user_value_overwritten_count: { max: 0 } # confirmations changed or hidden by reprocessing (database test)
+  scan_cross_user_leak: { max: 0 } # user B response differing from the missing-id one, or A's rows changed (database test)
+  scan_privilege_leak: { max: 0 } # forbidden verbs on document_page and document_field_confirmation that ran (database test)
+  scan_log_leak_count: { max: 0 } # values, quotes, ids or reading text in logs and error bodies (database test)
+  scan_erasure_residue: { max: 0 } # scan rows left after document delete and after account delete (database test)
+  scan_hostile_unterminated_count: { max: 0 } # hostile inputs or engines that hang, leave a process or directory, or stop the worker
+  # reported only, no gate: raw field accuracy and null rate, wrong readings (and those with confidence >= 90),
+  # share of user corrections needed, character and word error rate per variant, seconds per page

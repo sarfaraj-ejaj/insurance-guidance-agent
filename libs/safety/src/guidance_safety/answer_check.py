@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from guidance_domain import Answer, Basis, Passage, SourceType
@@ -14,6 +15,8 @@ QUOTE_NOT_FOUND = "quote_not_found"
 SOURCE_TYPE_MISMATCH = "source_type_mismatch"
 BANNED_CONCLUSION = "banned_conclusion"
 BASIS_SOURCE_MISSING = "basis_source_missing"
+# Raised by check_coverage_answer and check_claim_plan, not by check_answer.
+MISSING_SCAN_NOTICE = "missing_scan_notice"
 
 VIOLATION_CODES: tuple[str, ...] = (
     UNKNOWN_CITATION,
@@ -33,6 +36,12 @@ class Violation:
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text)).casefold().strip()
+
+
+def has_notice(notice: str | None, texts: Iterable[str]) -> bool:
+    """True when ``notice`` appears whole in one of ``texts``; a blank notice never does."""
+    wanted = _norm(notice or "")
+    return bool(wanted) and any(wanted in _norm(t) for t in texts)
 
 
 _NEEDS: dict[Basis, set[SourceType]] = {

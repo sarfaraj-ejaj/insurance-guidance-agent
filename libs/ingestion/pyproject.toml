@@ -3,7 +3,14 @@ name = "guidance-ingestion"
 version = "0.0.0"
 description = "Document ingestion: PDF text, clause segmentation, verified field extraction"
 requires-python = ">=3.12"
-dependencies = ["guidance-core", "guidance-domain", "guidance-llm", "pypdf>=5"]
+dependencies = [
+  "guidance-core",
+  "guidance-domain",
+  "guidance-llm",
+  "pypdf>=5",
+  "pypdfium2>=5.15",
+  "pillow>=11",
+]
 
 [project.optional-dependencies]
 # Only needed for guidance_ingestion.testing (fake policy PDFs).

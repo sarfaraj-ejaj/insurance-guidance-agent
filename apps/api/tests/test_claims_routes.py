@@ -21,7 +21,12 @@ from guidance_domain import Basis, ChecklistItem, Citation, ClaimType, ItemCateg
 from guidance_orchestration.claims import ClaimCounts, ClaimPlanResult
 from guidance_reasoning import ClaimDates, compute_due_date
 from guidance_reasoning.claim_deadlines import DeadlineRule
-from guidance_reasoning.claim_wording import ALL_TEMPLATES, DISCLAIMER
+from guidance_reasoning.claim_wording import (
+    ALL_TEMPLATES,
+    DISCLAIMER,
+    SCAN_NOTICE,
+    UNREADABLE_PAGES_NOTICE,
+)
 
 H_A = {"X-Test-User-Id": "user-a"}
 H_B = {"X-Test-User-Id": "user-b"}
@@ -34,6 +39,7 @@ BAD_WORDS = ("approv", "accept", "payable", "paid", "eligib", "settle", "reject"
 class FakeDocs:
     def __init__(self) -> None:
         self.rows: dict[str, dict[str, Any]] = {}
+        self.pages: dict[str, list[dict[str, Any]]] = {}
 
     def add(
         self, user: str, doc_id: str, *, kind: str = "policy", status: str = "ready", n: int = 1
@@ -46,6 +52,9 @@ class FakeDocs:
     async def get(self, user_id: str, doc_id: str) -> dict[str, Any] | None:
         r = self.rows.get(doc_id)
         return dict(r) if r and r["owner_user_id"] == user_id else None
+
+    async def get_pages(self, user_id: str, doc_id: str) -> list[dict[str, Any]]:
+        return self.pages.get(doc_id, []) if await self.get(user_id, doc_id) else []
 
     async def list(self, user_id: str) -> list[dict[str, Any]]:
         return [dict(r) for r in self.rows.values() if r["owner_user_id"] == user_id]
@@ -302,7 +311,7 @@ async def test_create_happy_path_renders_templates_and_quotes(rig: Rig) -> None:
     assert sub["item_code"] == "submission_window" and sub["due_date"] == "2026-12-31"
     assert sub["citation"] == {
         "source": "your_document", "document_id": "pol-a", "page": 7, "quote": QUOTE,
-        "passage_id": None, "version": None,
+        "passage_id": None, "version": None, "read_by": "text_layer",
     }  # fmt: skip
     assert "31 December 2026" in sub["due_basis"] and sub["label"] and sub["detail"]
     missing = case["items"][1]
@@ -761,3 +770,57 @@ async def test_cross_document_conflict_satisfies_the_item_checks(rig: Rig) -> No
     assert again.status_code == 200
     kept = next(iter(rig.store.cases.values()))["items"][-1]
     assert kept["document_id"] == "pol-a" and kept["page"] is None and kept["due_date"] is None
+
+
+# ---- scanned documents (Slice 6) ----------------------------------------------------------------
+
+
+def as_scan(rig: Rig) -> None:
+    """Make the stored case rest on a scan, with values that must not be shown."""
+    stored = next(iter(rig.store.cases.values()))
+    first = stored["items"][0]
+    first["text_source"] = "ocr"
+    assert first["rule"] == RULE and first["due_date"] is not None
+
+
+async def test_text_layer_plan_has_no_notices(rig: Rig) -> None:
+    case = (await create(rig)).json()
+    assert case["notices"] == []
+    assert case["items"][0]["citation"]["read_by"] == "text_layer"
+
+
+async def test_stored_scan_plan_is_labelled_and_never_dated(rig: Rig) -> None:
+    case_id = (await create(rig)).json()["id"]
+    as_scan(rig)
+    r = await call(rig, "GET", f"/v1/private/claims/{case_id}")
+    case = r.json()
+    assert case["notices"] == [SCAN_NOTICE]
+    sub = case["items"][0]
+    assert sub["citation"]["read_by"] == "ocr" and sub["due_date"] is None
+    assert "31 December" not in r.text
+    ticked = await call(
+        rig, "PATCH", f"/v1/private/claims/{case_id}/items/{sub['id']}", json={"state": "done"}
+    )
+    assert ticked.json()["citation"]["read_by"] == "ocr" and ticked.json()["due_date"] is None
+
+
+async def test_new_dates_do_not_compute_from_a_scan_rule(rig: Rig) -> None:
+    case_id = (await create(rig)).json()["id"]
+    as_scan(rig)
+    r = await call(
+        rig, "PATCH", f"/v1/private/claims/{case_id}", json={"discharge_date": "2026-12-02"}
+    )
+    assert r.status_code == 200 and r.json()["items"][0]["due_date"] is None
+    stored = next(iter(rig.store.cases.values()))
+    assert stored["items"][0]["due_date"] is None
+
+
+async def test_unreadable_pages_add_a_notice_beside_the_scan_notice(rig: Rig) -> None:
+    rig.docs.pages["pol-a"] = [
+        {"page": 2, "text_source": "ocr", "quality": "unreadable", "reasons": ["blurry"]},
+    ]
+    r = await create(rig)
+    assert r.json()["notices"] == [UNREADABLE_PAGES_NOTICE]
+    as_scan(rig)
+    again = await call(rig, "GET", f"/v1/private/claims/{r.json()['id']}")
+    assert again.json()["notices"] == [SCAN_NOTICE, UNREADABLE_PAGES_NOTICE]

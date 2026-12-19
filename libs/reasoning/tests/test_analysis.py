@@ -46,7 +46,8 @@ def test_schema_shape() -> None:
     item = schema["properties"]["findings"]["items"]
     assert set(item["properties"]["effect"]["enum"]) == {e.value for e in E}
     assert set(schema["properties"]) == set(Analysis.model_fields)
-    assert set(item["properties"]) == set(ClauseFinding.model_fields)
+    # read_by and quality are set by code from the passage; the model is never asked for them
+    assert set(item["properties"]) == set(ClauseFinding.model_fields) - {"read_by", "quality"}
 
 
 GOOD = {

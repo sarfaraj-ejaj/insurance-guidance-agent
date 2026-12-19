@@ -19,12 +19,10 @@ from guidance_core import GuidanceError, NotFoundError, ValidationError, get_log
 from guidance_db import ClaimLimitExceeded
 from guidance_domain import (
     Basis,
-    ChecklistItem,
-    Citation,
     ClaimType,
     ItemCategory,
     ItemState,
-    SourceType,
+    TextSource,
 )
 from guidance_reasoning import ClaimDates, render
 from guidance_reasoning.claim_wording import (
@@ -101,6 +99,7 @@ class CitationOut(BaseModel):
     quote: str
     passage_id: str | None
     version: str | None
+    read_by: TextSource  # "ocr": the quote is our reading of a scan
 
 
 class ItemOut(BaseModel):
@@ -131,6 +130,7 @@ class CaseOut(BaseModel):
     newer_documents_since: int
     headings: dict[str, str]
     items: list[ItemOut]
+    notices: list[str]
     checklist_note: str
     tick_note: str
     disclaimer: str
@@ -196,41 +196,8 @@ def _check_id(value: str) -> None:
 # ---- mapping ------------------------------------------------------------------------------------
 
 
-def _row_to_item(row: Row) -> ChecklistItem:
-    basis = row.get("basis")
-    citation: Citation | None = None
-    if basis == Basis.policy_says:
-        citation = Citation(
-            id=str(row["id"]),
-            source_type=SourceType.user_policy,
-            document_id=row.get("document_id"),
-            page=row.get("page"),
-            quote=row.get("quote") or "",
-        )
-    elif basis == Basis.general_information:
-        citation = Citation(
-            id=str(row["id"]),
-            source_type=SourceType.public_info,
-            version=row.get("knowledge_version"),
-            passage_id=row.get("knowledge_passage_id"),
-            quote=row.get("quote") or "",
-        )
-    return ChecklistItem(
-        item_code=row["item_code"],
-        category=ItemCategory(row["category"]),
-        found=bool(row["found"]),
-        label_code=row["label_code"],
-        basis=Basis(basis) if basis else None,
-        citation=citation,
-        rule=row.get("rule"),
-        due_date=row.get("due_date"),
-        conflict=bool(row.get("conflict", False)),
-        state=ItemState(row.get("state") or "todo"),
-    )
-
-
-def _item_out(row: Row) -> ItemOut:
-    item = _row_to_item(row)
+def _item_out(rt: ClaimRuntime, row: Row) -> ItemOut:
+    item = rt.mappers.item_from_row(row)
     shown = render(item)
     cite = item.citation
     citation = None
@@ -243,6 +210,7 @@ def _item_out(row: Row) -> ItemOut:
             quote=cite.quote,
             passage_id=cite.passage_id if general else None,
             version=cite.version if general else None,
+            read_by=cite.read_by,
         )
     return ItemOut(
         id=str(row["id"]),
@@ -260,7 +228,7 @@ def _item_out(row: Row) -> ItemOut:
     )
 
 
-def _case_out(row: Row, newer: int) -> CaseOut:
+def _case_out(rt: ClaimRuntime, row: Row, newer: int, notices: list[str]) -> CaseOut:
     return CaseOut(
         id=str(row["id"]),
         claim_type=ClaimType(row["claim_type"]),
@@ -273,7 +241,8 @@ def _case_out(row: Row, newer: int) -> CaseOut:
         catalogue_version=row["catalogue_version"],
         newer_documents_since=newer,
         headings={c.value: h for c, h in CATEGORY_HEADINGS.items()},
-        items=[_item_out(r) for r in row.get("items", [])],
+        items=[_item_out(rt, r) for r in row.get("items", [])],
+        notices=notices,
         checklist_note=CHECKLIST_NOTE,
         tick_note=TICK_NOTE,
         disclaimer=DISCLAIMER,
@@ -376,9 +345,13 @@ def _limit_error() -> ClaimConflictError:
 
 
 async def _respond(rt: ClaimRuntime, user_id: str, row: Row) -> CaseOut:
+    """Every full checklist, new or read back, carries its scan notices."""
     with _storage():
         newer = await rt.store.newer_documents(user_id, str(row["id"]))
-    return _case_out(row, newer)
+        used = {row["policy_document_id"], *(i.get("document_id") for i in row["items"])}
+        pages = [p for d in used if d for p in await rt.documents.get_pages(user_id, d)]
+    items = [rt.mappers.item_from_row(i) for i in row["items"]]
+    return _case_out(rt, row, newer, rt.mappers.scan_notices(items, pages))
 
 
 # ---- routes -------------------------------------------------------------------------------------
@@ -463,7 +436,7 @@ async def set_item_state(
         row = await rt.store.set_item_state(user_id, case_id, item_id, body.state.value, now)
     if row is None:
         raise _not_found()
-    return _item_out(row)
+    return _item_out(rt, row)
 
 
 @router.patch("/v1/private/claims/{case_id}", response_model=CaseOut)
@@ -485,10 +458,14 @@ async def update_dates(
         event=merged["event_date"],
     )
     _check_dates(dates, get_runtime(request).clock().date())
-    rules = {
+    rules: dict[str, Any] = {
         r["item_code"]: r["rule"]
         for r in row.get("items", [])
         if r.get("rule") is not None and r.get("basis") == Basis.policy_says
+    }
+    # Never compute from a scan (D6); None also clears a date that should not be there.
+    rules |= {
+        r["item_code"]: None for r in row.get("items", []) if r.get("text_source") == TextSource.ocr
     }
     with _storage():
         updated = await rt.store.update_dates(

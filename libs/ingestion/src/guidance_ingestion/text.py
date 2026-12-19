@@ -32,3 +32,21 @@ def is_heading(line: str) -> bool:
         return True
     m = re.match(r"^\d+(\.\d+)*[.)]?\s+(\S.*)$", s)
     return bool(m and not s.endswith(".") and len(s.split()) <= 8)
+
+
+def tidy(raw: str) -> str:
+    """Normalise whitespace; keep line breaks only before headings and list items."""
+    out: list[str] = []
+    prev_heading = False
+    for line in raw.replace("\r", "\n").split("\n"):
+        line = " ".join(line.split())
+        if not line:
+            prev_heading = True  # a blank line separates paragraphs
+            continue
+        heading = is_heading(line)
+        if not out or heading or prev_heading or is_list_item(line):
+            out.append(line)
+        else:
+            out[-1] = f"{out[-1]} {line}"
+        prev_heading = heading
+    return "\n".join(out)

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from guidance_db.document_store import PgDocumentStore, PgPrivatePassageStore
-from guidance_domain import Passage
+from guidance_domain import FieldAction, FieldState, PageQuality, Passage
 from guidance_llm import ModelGateway
 from guidance_retrieval import Hit, fuse
 
@@ -50,4 +50,23 @@ class PgFieldsProvider:
         self._store = store
 
     async def get_fields(self, user_id: str, document_id: str) -> list[dict[str, Any]]:
-        return await self._store.get_fields(user_id, document_id)
+        """Usable values only (Slice 6, D5). ``value`` is None for an unconfirmed scan reading;
+        ``needs_confirmation`` says to ask, ``from_user`` that the user gave the value."""
+        out: list[dict[str, Any]] = []
+        for row in await self._store.get_field_states(user_id, document_id):
+            state = FieldState.model_validate({k: row.get(k) for k in FieldState.model_fields})
+            out.append(
+                {
+                    "name": state.name,
+                    "value": state.usable_value,
+                    "page": row.get("page"),
+                    "quote": row.get("quote"),
+                    "needs_confirmation": state.needs_confirmation,
+                    "from_user": state.action in (FieldAction.confirmed, FieldAction.corrected),
+                }
+            )
+        return out
+
+    async def has_unreadable_pages(self, user_id: str, document_id: str) -> bool:
+        pages = await self._store.get_pages(user_id, document_id)
+        return any(p.get("quality") == PageQuality.unreadable for p in pages)

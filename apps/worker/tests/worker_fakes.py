@@ -15,6 +15,7 @@ class FakeDocs:
     def __init__(self) -> None:
         self.docs: dict[str, dict[str, Any]] = {}
         self.fields: dict[str, list[dict[str, Any]]] = {}
+        self.pages: dict[str, list[dict[str, Any]]] = {}
         self.history: list[tuple[str, str | None]] = []
 
     async def get(self, user_id: str, doc_id: str) -> dict[str, Any] | None:
@@ -37,6 +38,16 @@ class FakeDocs:
         if doc_id not in self.docs:
             raise LookupError("document not found")
         self.fields[doc_id] = [dict(f) for f in fields]
+
+    async def get_fields(self, user_id: str, doc_id: str) -> list[dict[str, Any]]:
+        return list(self.fields.get(doc_id, []))
+
+    async def replace_pages(
+        self, user_id: str, doc_id: str, rows: Sequence[Mapping[str, Any]]
+    ) -> None:
+        if doc_id not in self.docs:
+            raise LookupError("document not found")
+        self.pages[doc_id] = [dict(r) for r in rows]
 
 
 class FakePassages:
@@ -90,7 +101,6 @@ class Harness:
             blobs=self.blobs,
             gateway=self.gateway,
             embedding_dim=8,
-            parse_start_method="fork",
             **kw,
         )
 

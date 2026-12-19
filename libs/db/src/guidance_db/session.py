@@ -21,7 +21,8 @@ def set_user_statement(user_id: str) -> tuple[TextClause, dict[str, Any]]:
 
 
 def make_engine(url: str | None = None) -> Engine:
-    return create_engine(url or get_app_database_url(), pool_pre_ping=True)
+    # hide_parameters: bound values (document text, field values) never appear in errors or logs.
+    return create_engine(url or get_app_database_url(), pool_pre_ping=True, hide_parameters=True)
 
 
 @lru_cache

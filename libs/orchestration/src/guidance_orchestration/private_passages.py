@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from guidance_domain import Passage, SourceType
+from guidance_domain import PageQuality, Passage, SourceType, TextSource
 
 _PAGE = re.compile(r"^page (\d+)")
 
@@ -25,4 +25,6 @@ def row_to_passage(row: dict[str, Any]) -> Passage:
         text=str(row["text"]),
         # Rows carry no document kind; user_policy is what check_answer needs for policy_says.
         source_type=SourceType.user_policy,
+        text_source=TextSource(row.get("text_source") or "text_layer"),
+        quality=PageQuality(row.get("quality") or "good"),
     )

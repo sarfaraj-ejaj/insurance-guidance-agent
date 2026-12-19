@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from guidance_domain import Outcome
+from guidance_domain import Outcome, TextSource
 from guidance_reasoning import (
     ClauseEffect,
     ClauseFinding,
@@ -74,7 +74,12 @@ def repair_effect(f: ClauseFinding) -> ClauseFinding:
 
 
 def duration(findings: list[ClauseFinding]) -> tuple[int | None, int | None]:
-    """(days, months) from the first waiting-period quote; (None, None) if absent or ambiguous."""
+    """(days, months) from the first waiting-period quote; (None, None) if absent or ambiguous,
+    or if ANY waiting-period quote was read from a scan (nothing is computed from those)."""
+    if any(
+        f.effect is ClauseEffect.waiting_period and f.read_by is TextSource.ocr for f in findings
+    ):
+        return None, None
     for f in findings:
         if f.effect is not ClauseEffect.waiting_period:
             continue

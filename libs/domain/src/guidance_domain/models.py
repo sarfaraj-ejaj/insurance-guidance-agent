@@ -2,7 +2,14 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 DEFAULT_DISCLAIMER = "Guidance only. Your insurer decides the claim."
 
@@ -65,6 +72,88 @@ _USER_SOURCES = {SourceType.user_policy, SourceType.user_schedule, SourceType.us
 _POLICY_SOURCES = {SourceType.user_policy, SourceType.user_schedule}
 
 
+class TextSource(StrEnum):
+    """Where a piece of text was read from: the file's own text, or a scanned image."""
+
+    text_layer = "text_layer"
+    ocr = "ocr"
+
+
+class PageQuality(StrEnum):
+    good = "good"
+    poor = "poor"
+    unreadable = "unreadable"
+
+
+class FieldAction(StrEnum):
+    """What the user did with a field. ``rejected``: not my value, and I cannot give one."""
+
+    confirmed = "confirmed"
+    corrected = "corrected"
+    rejected = "rejected"
+
+
+CRITICAL_FIELDS: frozenset[str] = frozenset(
+    {"sum_insured", "policy_start_date", "policy_end_date", "insured_name", "policy_number"}
+)
+
+
+def usable_value(
+    read_value: str | None,
+    read_by: TextSource,
+    action: FieldAction | None,
+    user_value: str | None,
+) -> str | None:
+    """The only value that may be calculated with or stated as the user's own (Slice 6, D5).
+
+    The user's confirmed or corrected value, else a text-layer reading, else nothing. A reading
+    of a scan is never usable by itself; confidence is deliberately not an input.
+    """
+    if action is FieldAction.confirmed or action is FieldAction.corrected:
+        return user_value
+    if action is None and read_by is TextSource.text_layer:
+        return read_value
+    return None
+
+
+class FieldState(BaseModel):
+    """One document field: the machine reading plus the user's latest confirmation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    read_value: str | None
+    read_by: TextSource
+    confidence: float | None
+    action: FieldAction | None
+    user_value: str | None
+    version: int = Field(ge=0)  # 0 = no confirmation
+
+    @model_validator(mode="after")
+    def _check_invariants(self) -> Self:
+        gives_value = self.action in (FieldAction.confirmed, FieldAction.corrected)
+        if gives_value != (self.user_value is not None):
+            raise ValueError("user_value is set exactly when the action is confirmed or corrected")
+        if (self.action is None) != (self.version == 0):
+            raise ValueError("version is 0 exactly when there is no action")
+        return self
+
+    @computed_field
+    @property
+    def needs_confirmation(self) -> bool:
+        return (
+            self.name in CRITICAL_FIELDS
+            and self.read_by is TextSource.ocr
+            and self.action is None
+            and self.read_value is not None
+        )
+
+    @computed_field
+    @property
+    def usable_value(self) -> str | None:
+        return usable_value(self.read_value, self.read_by, self.action, self.user_value)
+
+
 class Citation(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -76,6 +165,7 @@ class Citation(BaseModel):
     bbox: tuple[float, float, float, float] | None = None
     quote: str
     passage_id: str | None = None
+    read_by: TextSource = TextSource.text_layer
 
 
 class Passage(BaseModel):
@@ -93,6 +183,8 @@ class Passage(BaseModel):
     line_of_business: LineOfBusiness | None = None
     source_type: SourceType
     score: float | None = None
+    text_source: TextSource = TextSource.text_layer
+    quality: PageQuality = PageQuality.good
 
 
 class ClaimType(StrEnum):

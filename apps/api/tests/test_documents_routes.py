@@ -1,3 +1,4 @@
+import asyncio
 import io
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from guidance_api import documents as docs
 from guidance_api.documents import DocumentDeps, get_document_deps
 from guidance_api.private_app import create_private_app
 from guidance_api.public_app import create_public_app
+from guidance_db import JobAlreadyOpen, VersionConflict
 from guidance_documents import UploadLimits
 from pypdf import PdfWriter
 
@@ -37,6 +39,9 @@ class FakeStore:
     def __init__(self) -> None:
         self.rows: dict[str, dict[str, Any]] = {}
         self.fields: dict[str, list[dict[str, Any]]] = {}
+        self.pages: dict[str, list[dict[str, Any]]] = {}
+        self.history: dict[str, list[dict[str, Any]]] = {}
+        self.conflict_on_write = False
         self.fail_create = False
 
     async def create(self, user_id: str, doc: dict[str, Any]) -> dict[str, Any]:
@@ -65,19 +70,95 @@ class FakeStore:
         del self.rows[doc_id]
         return True
 
-    async def get_fields(self, user_id: str, doc_id: str) -> Rows:
-        return self.fields.get(doc_id, []) if await self.get(user_id, doc_id) else []
+    async def set_status(
+        self, user_id: str, doc_id: str, status: str, error_code: str | None = None
+    ) -> bool:
+        if await self.get(user_id, doc_id) is None:
+            return False
+        self.rows[doc_id].update(status=status, error_code=error_code)
+        return True
+
+    async def get_pages(self, user_id: str, doc_id: str) -> Rows:
+        return self.pages.get(doc_id, []) if await self.get(user_id, doc_id) else []
+
+    def _state(self, doc_id: str, name: str) -> dict[str, Any] | None:
+        f = next((f for f in self.fields.get(doc_id, []) if f["name"] == name), None)
+        own = [h for h in self.history.get(doc_id, []) if h["name"] == name]
+        if f is None and not own:
+            return None
+        f, last = f or {}, own[-1] if own else {}
+        return {
+            "name": name,
+            "read_value": f.get("value"),
+            "read_by": f.get("text_source", "text_layer"),
+            "confidence": f.get("confidence"),
+            "page": f.get("page"),
+            "quote": f.get("quote"),
+            "bbox": f.get("bbox"),
+            "action": last.get("action"),
+            "user_value": last.get("value"),
+            "version": last.get("version", 0),
+            "confirmed_read_value": last.get("read_value"),
+            "confirmed_at": last.get("created_at"),
+        }
+
+    async def get_field_states(self, user_id: str, doc_id: str) -> Rows:
+        if await self.get(user_id, doc_id) is None:
+            return []
+        names = {f["name"] for f in self.fields.get(doc_id, [])}
+        names |= {h["name"] for h in self.history.get(doc_id, [])}
+        return [s for n in sorted(names) if (s := self._state(doc_id, n))]
+
+    async def add_confirmation(
+        self,
+        user_id: str,
+        doc_id: str,
+        name: str,
+        action: str,
+        value: str | None,
+        expected_version: int,
+    ) -> dict[str, Any]:
+        if await self.get(user_id, doc_id) is None:
+            raise LookupError("document not found")
+        state = self._state(doc_id, name) or {}
+        if self.conflict_on_write or state.get("version", 0) != expected_version:
+            raise VersionConflict
+        self.history.setdefault(doc_id, []).append(
+            {
+                "name": name,
+                "version": expected_version + 1,
+                "action": action,
+                "value": value,
+                "read_value": state.get("read_value"),
+                "created_at": datetime.now(UTC),
+            }
+        )
+        new = self._state(doc_id, name)
+        assert new is not None
+        return new
+
+    async def get_history(self, user_id: str, doc_id: str, name: str) -> Rows:
+        if await self.get(user_id, doc_id) is None:
+            return []
+        own = [h for h in self.history.get(doc_id, []) if h["name"] == name]
+        return [{k: v for k, v in h.items() if k != "name"} for h in reversed(own)]
 
 
 class FakeQueue:
-    def __init__(self) -> None:
+    def __init__(self, store: "FakeStore | None" = None) -> None:
         self.jobs: list[tuple[str, str]] = []
         self.fail = False
+        self.store = store
 
-    async def enqueue(self, user_id: str, doc_id: str) -> str:
+    async def enqueue(self, user_id: str, doc_id: str, *, mark_queued: bool = False) -> str:
+        await asyncio.sleep(0)  # yield, so concurrent requests really interleave
         if self.fail:
             raise RuntimeError("boom")
+        if (user_id, doc_id) in self.jobs:
+            raise JobAlreadyOpen
         self.jobs.append((user_id, doc_id))
+        if mark_queued and self.store is not None:
+            await self.store.set_status(user_id, doc_id, "queued", None)
         return "job"
 
 
@@ -99,7 +180,8 @@ class FakeBlobs:
 
 @pytest.fixture
 def env() -> SimpleNamespace:
-    return SimpleNamespace(store=FakeStore(), queue=FakeQueue(), blobs=FakeBlobs())
+    store = FakeStore()
+    return SimpleNamespace(store=store, queue=FakeQueue(store), blobs=FakeBlobs())
 
 
 @pytest.fixture
@@ -260,18 +342,14 @@ async def test_get_fields_visible_only_when_ready_or_needs_review(app, env) -> N
                 "error_code",
                 "created_at",
                 "fields",
+                "pages",
             }
             assert body["status"] == status
             assert bool(body["fields"]) is visible
             if visible:
-                assert body["fields"] == [
-                    {
-                        "name": "policy_number",
-                        "value": "FAKE-0001",
-                        "page": 1,
-                        "quote": "No. FAKE-0001",
-                    }
-                ]
+                [f] = body["fields"]
+                got = (f["name"], f["value"], f["page"], f["quote"])
+                assert got == ("policy_number", "FAKE-0001", 1, "No. FAKE-0001")
             else:
                 assert "FAKE-0001" not in r.text
 

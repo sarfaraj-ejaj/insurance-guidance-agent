@@ -1,6 +1,8 @@
-"""Private document routes (upload, status, list, delete). Private app only.
+"""Private document routes: upload, status, list, delete, field confirmation, reprocess.
 
-Privacy: file content, field values and quotes appear only in the GET response; logs carry document
+Private app only.
+
+Privacy: field values and quotes appear only in the responses of their owner; logs carry document
 ids and sizes, never the user id, filenames or text. Another user's id is always a plain 404.
 """
 
@@ -12,8 +14,14 @@ from pathlib import Path
 from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, Request
-from guidance_core import GuidanceError, NotFoundError, get_logger, get_settings
-from guidance_db import PgDocumentStore, PgJobQueue
+from guidance_core import (
+    GuidanceError,
+    NotFoundError,
+    ValidationError,
+    get_logger,
+    get_settings,
+)
+from guidance_db import JobAlreadyOpen, PgDocumentStore, PgJobQueue, VersionConflict
 from guidance_db.session import get_engine
 from guidance_documents import (
     BlobStore,
@@ -27,6 +35,15 @@ from guidance_documents import (
 from pydantic import BaseModel
 
 from guidance_api.deps import UserId
+from guidance_api.field_values import (
+    FIELD_NAMES,
+    FieldOut,
+    FieldRequest,
+    HistoryOut,
+    VersionOut,
+    checked_value,
+    field_out,
+)
 
 log = get_logger("guidance_api")
 
@@ -40,6 +57,10 @@ class DocumentServiceUnavailableError(GuidanceError):
     status = 503
 
 
+class DocumentConflictError(GuidanceError):
+    status = 409
+
+
 Rows = list[dict[str, Any]]  # before the class: its `list` method shadows the builtin
 
 
@@ -48,11 +69,25 @@ class DocumentStoreLike(Protocol):
     async def get(self, user_id: str, doc_id: str) -> dict[str, Any] | None: ...
     async def list(self, user_id: str) -> Rows: ...
     async def delete(self, user_id: str, doc_id: str) -> bool: ...
-    async def get_fields(self, user_id: str, doc_id: str) -> Rows: ...
+    async def set_status(
+        self, user_id: str, doc_id: str, status: str, error_code: str | None = None
+    ) -> bool: ...
+    async def get_pages(self, user_id: str, doc_id: str) -> Rows: ...
+    async def get_field_states(self, user_id: str, doc_id: str) -> Rows: ...
+    async def add_confirmation(
+        self,
+        user_id: str,
+        doc_id: str,
+        name: str,
+        action: str,
+        value: str | None,
+        expected_version: int,
+    ) -> dict[str, Any]: ...
+    async def get_history(self, user_id: str, doc_id: str, name: str) -> Rows: ...
 
 
 class JobQueueLike(Protocol):
-    async def enqueue(self, user_id: str, doc_id: str) -> str: ...
+    async def enqueue(self, user_id: str, doc_id: str, *, mark_queued: bool = False) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -94,11 +129,11 @@ class DocumentCreated(BaseModel):
     status: str
 
 
-class FieldOut(BaseModel):
-    name: str
-    value: str | None
-    page: int | None
-    quote: str | None
+class PageOut(BaseModel):
+    page: int
+    text_source: str
+    quality: str
+    reasons: list[str]
 
 
 class DocumentDetail(BaseModel):
@@ -111,6 +146,7 @@ class DocumentDetail(BaseModel):
     error_code: str | None
     created_at: datetime
     fields: list[FieldOut]
+    pages: list[PageOut]
 
 
 class DocumentSummary(BaseModel):
@@ -228,10 +264,17 @@ async def get_document(doc_id: str, user_id: UserId, deps: Deps) -> DocumentDeta
     if row is None:
         raise _not_found()
     fields: list[FieldOut] = []
+    pages: list[PageOut] = []
     if row["status"] in _FIELDS_VISIBLE:
-        fields = [
-            FieldOut(name=f["name"], value=f["value"], page=f["page"], quote=f["quote"])
-            for f in await deps.store.get_fields(user_id, doc_id)
+        fields = [field_out(f) for f in await deps.store.get_field_states(user_id, doc_id)]
+        pages = [
+            PageOut(
+                page=p["page"],
+                text_source=p["text_source"],
+                quality=p["quality"],
+                reasons=list(p["reasons"]),
+            )
+            for p in await deps.store.get_pages(user_id, doc_id)
         ]
     return DocumentDetail(
         id=row["id"],
@@ -243,6 +286,7 @@ async def get_document(doc_id: str, user_id: UserId, deps: Deps) -> DocumentDeta
         error_code=row["error_code"],
         created_at=row["created_at"],
         fields=fields,
+        pages=pages,
     )
 
 
@@ -258,3 +302,78 @@ async def delete_document(doc_id: str, user_id: UserId, deps: Deps) -> None:
         # The row is already gone; an orphan blob is unreachable but must be visible to ops.
         log.error("document_blob_delete_failure type=%s doc=%s", type(exc).__name__, doc_id)
     log.info("document_deleted doc=%s", doc_id)
+
+
+async def _own_document(deps: DocumentDeps, user_id: str, doc_id: str) -> dict[str, Any]:
+    _check_id(doc_id)
+    row = await deps.store.get(user_id, doc_id)
+    if row is None:
+        raise _not_found()
+    return row
+
+
+def _version_conflict() -> DocumentConflictError:
+    return DocumentConflictError(
+        "This field has changed since you read it. Load it again and retry.",
+        code="version_conflict",
+    )
+
+
+@router.put("/v1/documents/{doc_id}/fields/{name}", response_model=FieldOut)
+async def set_field(
+    doc_id: str, name: str, body: FieldRequest, user_id: UserId, deps: Deps
+) -> FieldOut:
+    row = await _own_document(deps, user_id, doc_id)
+    if name not in FIELD_NAMES:
+        raise _not_found()
+    if row["status"] != DocStatus.READY:
+        raise DocumentConflictError("The document is not ready yet.", code="document_not_ready")
+    states = await deps.store.get_field_states(user_id, doc_id)
+    state = next((s for s in states if s["name"] == name), {})
+    if body.expected_version != state.get("version", 0):
+        raise _version_conflict()
+    value = checked_value(name, body.action, body.value, state.get("read_value"))
+    try:
+        new = await deps.store.add_confirmation(
+            user_id, doc_id, name, body.action.value, value, body.expected_version
+        )
+    except VersionConflict:
+        raise _version_conflict() from None
+    except LookupError:
+        raise _not_found() from None
+    except ValueError:
+        raise ValidationError("The value was refused.", code="invalid_value") from None
+    log.info(
+        "document_field_set doc=%s field=%s action=%s version=%d",
+        doc_id,
+        name,
+        body.action.value,
+        new["version"],
+    )
+    return field_out(new)
+
+
+@router.get("/v1/documents/{doc_id}/fields/{name}/history", response_model=HistoryOut)
+async def field_history(doc_id: str, name: str, user_id: UserId, deps: Deps) -> HistoryOut:
+    await _own_document(deps, user_id, doc_id)
+    if name not in FIELD_NAMES:
+        raise _not_found()
+    rows = await deps.store.get_history(user_id, doc_id, name)
+    return HistoryOut(name=name, versions=[VersionOut(**r) for r in rows])
+
+
+@router.post("/v1/documents/{doc_id}/reprocess", status_code=202, response_model=DocumentCreated)
+async def reprocess_document(doc_id: str, user_id: UserId, deps: Deps) -> DocumentCreated:
+    """Read the stored file again. The user's confirmations are never touched."""
+    await _own_document(deps, user_id, doc_id)
+    try:
+        await deps.queue.enqueue(user_id, doc_id, mark_queued=True)
+    except JobAlreadyOpen:
+        raise DocumentConflictError(
+            "This document is already being processed.", code="job_open"
+        ) from None
+    except Exception as exc:
+        log.error("document_reprocess_failure type=%s doc=%s", type(exc).__name__, doc_id)
+        raise DocumentServiceUnavailableError(UNAVAILABLE) from None
+    log.info("document_reprocess_queued doc=%s", doc_id)
+    return DocumentCreated(id=doc_id, status=str(DocStatus.QUEUED))

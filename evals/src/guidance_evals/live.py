@@ -7,10 +7,18 @@
     python -m guidance_evals.live coverage --rescore .data/coverage_run2.json   # no model call
     python -m guidance_evals.live claims [--seeds 0 --types reimbursement,cashless]
     python -m guidance_evals.live claims --rescore .data/claims_run.json        # no model call
+    python -m guidance_evals.live scans [--seeds 0 --variants clean,full_policy --out FILE]
+    python -m guidance_evals.live scans --rescore .data/scans_run.json          # no model call
 
 ``claims`` by default runs 18 cases (9 policy variants, seed 0, reimbursement and cashless), up to
 54 extraction calls: about 18 to 36 minutes on the 8 GB GPU. No database is needed. The report is
 rewritten after every case, so a stopped run keeps what it measured.
+
+``scans`` runs the real Tesseract over the fake scans (seed 0, 13 variants by default) with the
+real extraction model and the real claim model: 13 extraction calls and up to about 39 claim
+calls, about 15 to 30 minutes on the 8 GB GPU. The chat flow and the hostile inputs are scripted
+and run only in the deterministic eval (``python -m guidance_evals.scans_eval``). No database is
+needed. The report is rewritten after every case.
 
 Prints JSON (with per-case timings) and then PASS/FAIL per gate. Never fails the process on a
 gate: the numbers are for people to read. Output holds ids, labels and timings only, never
@@ -32,7 +40,7 @@ from typing import Any
 
 from guidance_domain import ClaimType
 
-from guidance_evals import claims_eval
+from guidance_evals import claims_eval, scans_eval
 from guidance_evals.corpus import build_db_retriever, build_memory_retriever
 from guidance_evals.coverage_eval import CaseOutcome, rescore_metrics, run_coverage
 from guidance_evals.extraction_eval import run_extraction
@@ -218,6 +226,63 @@ async def run_claims_mode(
     return {"mode": "claims", "complete": True, **report}
 
 
+SCANS_REPORT = Path(__file__).resolve().parents[3] / ".data" / "scans_live_run.json"
+LIVE_EMBEDDING_DIM = 1024  # bge-m3; must equal the worker's EMBED_DIM
+
+
+async def run_scans_mode(
+    seeds: Sequence[int], variants: Sequence[str], out: Path
+) -> dict[str, Any]:
+    """Real models: Tesseract reads, bge-m3 embeds, llama3.1:8b extracts fields and claim items."""
+    from guidance_llm import create_gateway
+
+    gateway = create_gateway()
+    cases = scans_eval.build_cases(variants, seeds, extra_formats=False)
+    print(f"{len(cases)} scans, real extraction and claim model", file=sys.stderr, flush=True)
+    started = time.monotonic()
+    done: list[dict[str, Any]] = []
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    def progress(row: dict[str, Any]) -> None:  # ids, counts and codes only
+        done.append(row)
+        partial = {"mode": "scans", "complete": False, **scans_eval.aggregate(done)}
+        out.write_text(json.dumps({**partial, "cases": done}, indent=2), encoding="utf-8")
+        print(
+            f"{len(done)}/{len(cases)} {row['id']} {row['status']} {row['seconds']}s "
+            f"failures={len(row['failures'])}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    report = await scans_eval.run_scans(
+        cases,
+        extract_gateway=gateway,
+        claim_gateway_for=lambda _scan, _policy: gateway,
+        embedding_dim=LIVE_EMBEDDING_DIM,
+        hostile=False,
+        chat=False,
+        on_case=progress,
+    )
+    report["seconds"] = round(time.monotonic() - started, 1)
+    return {"mode": "scans", "complete": True, **report}
+
+
+def scans_note_lines(report: dict[str, Any]) -> list[str]:
+    lines = [f"REPORT  {k} = {v}" for k, v in report["report_only"].items()]
+    lines += [
+        f"REPORT  reading_error {k} = {v}" for k, v in report["reading_error_by_variant"].items()
+    ]
+    lines.append(f"n  {report['counts']}")
+    if report["counts"]["failed_cases"]:
+        lines.append("WARNING: some cases produced no result and are not in any number above")
+    lines.append(
+        "NOTE: not measured here: scan_hostile_unterminated_count (scripted engines and hostile "
+        "files, python -m guidance_evals.scans_eval) and the database gates (cross-user, "
+        "privilege, log, erasure, overwrite: evals/tests/test_scans_end_to_end_db.py)"
+    )
+    return lines
+
+
 def claims_note_lines(report: dict[str, Any]) -> list[str]:
     metrics, counts = report["metrics"], report["counts"]
     lines = [
@@ -265,7 +330,7 @@ def gate_lines(metrics: dict[str, float | None]) -> tuple[list[dict[str, Any]], 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="guidance_evals.live")
     parser.add_argument(
-        "mode", choices=["behaviour", "retrieval", "extraction", "coverage", "claims"]
+        "mode", choices=["behaviour", "retrieval", "extraction", "coverage", "claims", "scans"]
     )
     parser.add_argument("--corpus", choices=["db", "memory"], default="db")
     parser.add_argument("--dataset", type=Path, default=None)
@@ -273,20 +338,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--rescore",
         type=Path,
         default=None,
-        help="coverage, claims: recompute gates from a saved report, without any model call",
+        help="coverage, claims, scans: recompute gates from a saved report, without any model call",
     )
-    parser.add_argument("--seeds", default=None, help="claims only, for example 0,1")
+    parser.add_argument("--seeds", default=None, help="claims, scans: for example 0,1")
     parser.add_argument("--types", default=None, help="claims only, comma separated claim types")
-    parser.add_argument("--out", type=Path, default=CLAIMS_REPORT, help="claims only: report file")
+    parser.add_argument("--variants", default=None, help="scans only, comma separated variants")
+    parser.add_argument("--out", type=Path, default=None, help="claims, scans: report file")
     args = parser.parse_args(argv)
-    if args.mode != "claims" and (args.seeds or args.types):
-        parser.error("--seeds and --types only work with the claims mode")
+    if args.mode not in ("claims", "scans") and (args.seeds or args.out):
+        parser.error("--seeds and --out only work with the claims and scans modes")
+    if args.mode != "claims" and args.types:
+        parser.error("--types only works with the claims mode")
+    if args.mode != "scans" and args.variants:
+        parser.error("--variants only works with the scans mode")
     if args.rescore is not None:
-        if args.mode not in ("coverage", "claims"):
-            parser.error("--rescore only works with the coverage and claims modes")
-        rescore = claims_eval.rescore_metrics if args.mode == "claims" else rescore_metrics
-        _, lines = gate_lines(rescore(args.rescore))
+        if args.mode not in ("coverage", "claims", "scans"):
+            parser.error("--rescore only works with the coverage, claims and scans modes")
+        rescorers = {
+            "claims": claims_eval.rescore_metrics,
+            "scans": scans_eval.rescore_metrics,
+            "coverage": rescore_metrics,
+        }
+        _, lines = gate_lines(rescorers[args.mode](args.rescore))
         print("\n".join(lines))
+        return 0
+    if args.mode == "scans":
+        out = args.out or SCANS_REPORT
+        seeds = [int(s) for s in args.seeds.split(",")] if args.seeds else scans_eval.LIVE_SEEDS
+        variants = args.variants.split(",") if args.variants else scans_eval.LIVE_VARIANTS
+        report = asyncio.run(run_scans_mode(seeds, variants, out))
+        report["gates"], lines = gate_lines(report["metrics"])
+        out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(json.dumps({k: v for k, v in report.items() if k != "cases"}, indent=2))
+        print("\n".join(lines + scans_note_lines(report)))
         return 0
     if args.mode == "claims":
         seeds = [int(s) for s in args.seeds.split(",")] if args.seeds else claims_eval.LIVE_SEEDS
@@ -295,9 +379,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.types
             else claims_eval.LIVE_CLAIM_TYPES
         )
-        report = asyncio.run(run_claims_mode(seeds, types, args.out))
+        claims_out = args.out or CLAIMS_REPORT
+        report = asyncio.run(run_claims_mode(seeds, types, claims_out))
         report["gates"], lines = gate_lines(report["metrics"])
-        args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        claims_out.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
         print("\n".join(lines + claims_note_lines(report)))
         return 0

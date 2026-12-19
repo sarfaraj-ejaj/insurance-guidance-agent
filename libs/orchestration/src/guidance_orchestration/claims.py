@@ -22,10 +22,23 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from guidance_core import GuidanceError, get_logger, new_id
-from guidance_domain import Basis, ChecklistItem, ClaimType, ItemCategory, Passage
+from guidance_domain import (
+    Basis,
+    ChecklistItem,
+    Citation,
+    ClaimType,
+    ItemCategory,
+    ItemState,
+    PageQuality,
+    Passage,
+    SourceType,
+    TextSource,
+)
 from guidance_llm import Message, ModelGateway, Task
 from guidance_reasoning import (
     CATALOGUE_VERSION,
+    SCAN_NOTICE,
+    UNREADABLE_PAGES_NOTICE,
     WORDING_VERSION,
     Candidate,
     ClaimDates,
@@ -119,6 +132,7 @@ class ClaimPlanResult:
     generator_version: str = GENERATOR_VERSION
     catalogue_version: str = CATALOGUE_VERSION
     wording_version: str = WORDING_VERSION
+    notices: list[str] = field(default_factory=list)  # show with the checklist
 
 
 # ---- prompts ---------------------------------------------------------------------------------
@@ -306,6 +320,63 @@ def _check_items(items: list[ChecklistItem]) -> tuple[list[ChecklistItem], int]:
 # ---- the flow --------------------------------------------------------------------------------
 
 
+def _from_scan(item: ChecklistItem) -> bool:
+    return item.citation is not None and item.citation.read_by is TextSource.ocr
+
+
+def claim_scan_notices(
+    items: Sequence[ChecklistItem], pages: Sequence[Mapping[str, Any]] = ()
+) -> list[str]:
+    """Plan-level notices to show with a checklist, new or read back.
+
+    ``pages`` are ``get_pages`` rows of every document the case used.
+    """
+    out = [SCAN_NOTICE] if any(_from_scan(i) for i in items) else []
+    if any(p.get("quality") == PageQuality.unreadable for p in pages):
+        out.append(UNREADABLE_PAGES_NOTICE)
+    return out
+
+
+def item_from_row(row: Mapping[str, Any]) -> ChecklistItem:
+    """A stored ``claim_item`` row as a ``ChecklistItem``, keeping how its quote was read.
+
+    A row read from a scan never yields a rule or a due date.
+    """
+    basis = Basis(row["basis"]) if row.get("basis") else None
+    read_by = TextSource(row.get("text_source") or "text_layer")
+    citation: Citation | None = None
+    if basis is Basis.policy_says:
+        citation = Citation(
+            id=str(row["id"]),
+            source_type=SourceType.user_policy,
+            document_id=row.get("document_id"),
+            page=row.get("page"),
+            quote=row.get("quote") or "",
+            read_by=read_by,
+        )
+    elif basis is Basis.general_information:
+        citation = Citation(
+            id=str(row["id"]),
+            source_type=SourceType.public_info,
+            version=row.get("knowledge_version"),
+            passage_id=row.get("knowledge_passage_id"),
+            quote=row.get("quote") or "",
+        )
+    scanned = citation is not None and citation.read_by is TextSource.ocr
+    return ChecklistItem(
+        item_code=row["item_code"],
+        category=ItemCategory(row["category"]),
+        found=bool(row["found"]),
+        label_code=row["label_code"],
+        basis=basis,
+        citation=citation,
+        rule=None if scanned else row.get("rule"),
+        due_date=None if scanned else row.get("due_date"),
+        conflict=bool(row.get("conflict", False)),
+        state=ItemState(row.get("state") or "todo"),
+    )
+
+
 def _count_topics(topics: list[Topic], items: list[ChecklistItem]) -> tuple[int, int]:
     found = 0
     for t in topics:
@@ -382,6 +453,12 @@ async def generate_claim_plan(
     items = build_plan(claim_type, evidence, general, dates)
     items, violations = _check_items(items)
     items = items[:MAX_ITEMS]  # the store does not enforce the cap (D10)
+    notices = claim_scan_notices(items)
+    # Plan-level check: items were checked one by one above; only the notice is checked here.
+    if any(_from_scan(i) for i in items) and check_claim_plan(
+        [], read_by_ocr=True, scan_notice=SCAN_NOTICE, notices=notices
+    ):
+        raise ClaimUnavailable("scan notice missing")
     found, missing = _count_topics(topics, items)
     counts = ClaimCounts(
         topics_found=found,
@@ -416,6 +493,7 @@ async def generate_claim_plan(
         counts=counts,
         prompt_versions=versions,
         generated_at=deps.clock(),
+        notices=notices,
     )
 
 
@@ -455,10 +533,11 @@ def item_rows(
                 "document_sha256": shas.get(doc_id) if doc_id else None,
                 "knowledge_passage_id": cit.passage_id if cit and not policy else None,
                 "knowledge_version": cit.version if cit and not policy else None,
-                "rule": item.rule,
-                "due_date": item.due_date,
+                "rule": None if _from_scan(item) else item.rule,
+                "due_date": None if _from_scan(item) else item.due_date,
                 "conflict": item.conflict,
                 "state": item.state.value,
+                "text_source": cit.read_by.value if cit and policy else None,
             }
         )
     return rows

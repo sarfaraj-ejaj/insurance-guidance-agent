@@ -3,18 +3,26 @@
 Privacy: logs carry job id, document id, status, counts, durations and error codes only. Never
 document text, field values, quotes, filenames, user ids or exception messages (class name only).
 
-Retry policy: transient failures (embedding/model, database, blob I/O) are requeued with
-exponential backoff (``BACKOFF_BASE_S * 2**(attempt-1)``, capped), up to ``MAX_ATTEMPTS`` claims;
-then the document is ``failed``. Permanent failures fail at once. A deleted document or missing
-blob completes the job quietly.
+Retry policy: transient failures (embedding/model, database, blob I/O, missing OCR engine) are
+requeued with exponential backoff (``BACKOFF_BASE_S * 2**(attempt-1)``, capped), up to
+``MAX_ATTEMPTS`` claims; then the document is ``failed``. Permanent failures fail at once. A job
+claimed more often than that (its worker died) is failed without being processed. A deleted
+document or missing blob completes the job quietly.
+
+``needs_review``: ``low_quality_scan`` or ``unsupported_language`` (no page could be read),
+``no_text_extracted``. ``failed``: ``unreadable_document``, ``parse_timeout``, ``ocr_timeout``,
+``ocr_unavailable``, ``too_many_attempts``, ``blob_unavailable``, ``database_error``,
+``embedding_failed``, ``embedding_dimension_mismatch``, ``internal_error``.
 """
 
 import asyncio
 import contextlib
 import logging
 import os
+import shutil
 import signal
 import socket
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -24,10 +32,24 @@ from typing import Any, Protocol
 
 from guidance_core import NotFoundError, get_settings
 from guidance_documents import BlobStore, DocStatus, LocalBlobStore
-from guidance_ingestion import FIELD_NAMES, extract_fields, segment_clauses
+from guidance_domain import PageQuality, TextSource
+from guidance_ingestion import (
+    FIELD_NAMES,
+    ExtractedDocument,
+    OcrEngine,
+    extract_fields,
+    segment_clauses,
+)
 from guidance_llm import ModelGateway, create_gateway
 
-from guidance_worker.isolation import PARSE_TIMEOUT_S, ParseFn, parse_isolated
+from guidance_worker.isolation import (
+    DOCUMENT_BUDGET_S,
+    JOB_DIR_PREFIX,
+    PARSE_TIMEOUT_S,
+    ParseFn,
+    ParseOutcome,
+    parse_isolated,
+)
 
 log = logging.getLogger("guidance_worker")
 
@@ -37,6 +59,7 @@ BACKOFF_CAP_S = 600.0
 EMBED_BATCH = 16
 EMBED_DIM = 1024  # bge-m3; must equal private_passage.embedding vector(1024)
 MAX_EMBED_CHARS = 6000  # clause text sent to the embedder (stored text is not truncated)
+STALE_DIR_S = 20 * 60.0  # older job directories belong to a worker that died
 
 
 class DocumentStoreLike(Protocol):
@@ -46,6 +69,10 @@ class DocumentStoreLike(Protocol):
     ) -> bool: ...
     async def save_fields(
         self, user_id: str, doc_id: str, fields: Sequence[Mapping[str, Any]]
+    ) -> None: ...
+    async def get_fields(self, user_id: str, doc_id: str) -> list[dict[str, Any]]: ...
+    async def replace_pages(
+        self, user_id: str, doc_id: str, rows: Sequence[Mapping[str, Any]]
     ) -> None: ...
 
 
@@ -70,8 +97,10 @@ class Deps:
     gateway: ModelGateway
     worker_id: str = field(default_factory=lambda: f"{socket.gethostname()}-{os.getpid()}")
     parse_timeout_s: float = PARSE_TIMEOUT_S
-    parse: ParseFn | None = None  # None: guidance_ingestion.extract_text
-    parse_start_method: str | None = None  # tests may pass "fork"
+    document_budget_s: float = DOCUMENT_BUDGET_S  # once OCR is needed
+    parse: ParseFn | None = None  # None: guidance_ingestion.extract_text with OCR
+    ocr: OcrEngine | None = None  # None: TesseractOcr in the job's temporary directory
+    temp_root: str | None = None  # where job directories go; None: the system default
     embedding_dim: int = EMBED_DIM
     max_attempts: int = MAX_ATTEMPTS
     now: Callable[[], datetime] = field(default_factory=lambda: lambda: datetime.now(UTC))
@@ -135,6 +164,47 @@ async def _store(deps: Deps, user: str, doc_id: str, coro: Any) -> Any:
         raise _Fail("database_error", transient=True) from exc
 
 
+def _checked(job: dict[str, Any], outcome: ParseOutcome) -> ExtractedDocument:
+    if outcome.kind == "timeout":
+        raise _Fail("parse_timeout", transient=False)
+    if outcome.kind == "ocr_timeout":
+        raise _Fail("ocr_timeout", transient=False)
+    if outcome.kind == "ocr_unavailable":
+        raise _Fail("ocr_unavailable", transient=True)
+    if outcome.kind == "unreadable":
+        raise _Fail("unreadable_document", transient=False)
+    if outcome.kind != "ok" or outcome.doc is None:
+        log.warning("parse_error job=%s error_class=%s", job["id"], outcome.error_class)
+        raise _Fail("internal_error", transient=False)
+    return outcome.doc
+
+
+def _page_rows(doc: ExtractedDocument, engine: str | None) -> list[dict[str, Any]]:
+    return [
+        {
+            "page": p.number,
+            "text_source": p.source,
+            "quality": p.quality,
+            "confidence": p.confidence,
+            "reasons": list(p.reasons),
+            "engine": engine if p.source is TextSource.ocr else None,
+        }
+        for p in doc.pages
+    ]
+
+
+async def _nothing_to_index(deps: Deps, user: str, doc_id: str, code: str) -> str:
+    """Nothing usable was read: drop what an earlier run stored (confirmations stay)."""
+    await _store(deps, user, doc_id, deps.passages.replace_document(user, doc_id, []))
+    if await _store(deps, user, doc_id, deps.documents.get_fields(user, doc_id)):
+        blank = [{"name": n, "value": None, "page": None, "quote": None} for n in FIELD_NAMES]
+        await _store(deps, user, doc_id, deps.documents.save_fields(user, doc_id, blank))
+    await _store(
+        deps, user, doc_id, deps.documents.set_status(user, doc_id, DocStatus.NEEDS_REVIEW, code)
+    )
+    return DocStatus.NEEDS_REVIEW
+
+
 async def _pipeline(job: dict[str, Any], deps: Deps) -> str:
     """Returns the final document status; raises _Quiet / _Fail."""
     user, doc_id = job["owner_user_id"], job["document_id"]
@@ -153,43 +223,47 @@ async def _pipeline(job: dict[str, Any], deps: Deps) -> str:
     except Exception as exc:
         raise _Fail("blob_unavailable", transient=True) from exc
 
-    kwargs: dict[str, Any] = {
-        "timeout_s": deps.parse_timeout_s,
-        "start_method": deps.parse_start_method,
-    }
-    if deps.parse is not None:
-        kwargs["parse"] = deps.parse
-    outcome = await asyncio.to_thread(parse_isolated, data, doc["content_type"], **kwargs)
-    if outcome.kind == "no_text":
-        await _store(
-            deps,
-            user,
-            doc_id,
-            deps.documents.set_status(user, doc_id, DocStatus.NEEDS_REVIEW, "ocr_not_supported"),
-        )
-        return DocStatus.NEEDS_REVIEW
-    if outcome.kind == "timeout":
-        raise _Fail("parse_timeout", transient=False)
-    if outcome.kind == "unreadable":
-        raise _Fail("unreadable_document", transient=False)
-    if outcome.kind != "ok" or outcome.doc is None:
-        log.warning("parse_error job=%s error_class=%s", job["id"], outcome.error_class)
-        raise _Fail("internal_error", transient=False)
+    outcome = await asyncio.to_thread(
+        parse_isolated,
+        data,
+        doc["content_type"],
+        timeout_s=deps.parse_timeout_s,
+        budget_s=deps.document_budget_s,
+        parse=deps.parse,
+        ocr=deps.ocr,
+        temp_root=deps.temp_root,
+    )
+    parsed = _checked(job, outcome)
+    pages = _page_rows(parsed, outcome.engine)
+    await _store(deps, user, doc_id, deps.documents.replace_pages(user, doc_id, pages))
+    for p in parsed.pages:
+        if p.source is TextSource.ocr:
+            log.info(
+                "page_read document=%s page=%d quality=%s confidence=%s reasons=%s",
+                doc_id,
+                p.number,
+                p.quality,
+                None if p.confidence is None else round(p.confidence),
+                ",".join(p.reasons),
+            )
 
-    clauses = [c for c in segment_clauses(outcome.doc) if c.text.strip()]
+    # unreadable pages are recorded above but never indexed, quoted or sent to a model
+    readable = [p for p in parsed.pages if p.quality is not PageQuality.unreadable]
+    if parsed.pages and not readable:
+        foreign = any("unsupported_script" in p.reasons for p in parsed.pages)
+        code = "unsupported_language" if foreign else "low_quality_scan"
+        return await _nothing_to_index(deps, user, doc_id, code)
+    usable = ExtractedDocument(readable)
+
+    clauses = [c for c in segment_clauses(usable) if c.text.strip()]
     if not clauses:
-        await _store(
-            deps,
-            user,
-            doc_id,
-            deps.documents.set_status(user, doc_id, DocStatus.NEEDS_REVIEW, "no_text_extracted"),
-        )
-        return DocStatus.NEEDS_REVIEW
+        return await _nothing_to_index(deps, user, doc_id, "no_text_extracted")
 
     # extract_fields never raises and never guesses: failures yield all-None fields.
-    results = await extract_fields(outcome.doc, deps.gateway)
+    results = await extract_fields(usable, deps.gateway)
     vectors = await _embed(deps, [c.text for c in clauses])
 
+    by_page = {p.number: p for p in readable}
     rows = [
         {
             "id": f"{doc_id}:{c.id}",
@@ -197,13 +271,23 @@ async def _pipeline(job: dict[str, Any], deps: Deps) -> str:
             "heading": c.heading,
             "text": c.text,
             "embedding": v,
+            "text_source": by_page[c.page].source,
+            "quality": by_page[c.page].quality,
         }
         for c, v in zip(clauses, vectors, strict=True)
     ]
     await _store(deps, user, doc_id, deps.passages.replace_document(user, doc_id, rows))
     by_name = {r.name: r for r in results}
     fields = [
-        {"name": n, "value": r.value, "page": r.page, "quote": r.quote}
+        {
+            "name": n,
+            "value": r.value,
+            "page": r.page,
+            "quote": r.quote,
+            "text_source": r.read_by,
+            "confidence": r.confidence,
+            "bbox": r.bbox,
+        }
         for n in FIELD_NAMES
         if (r := by_name.get(n)) is not None
     ]
@@ -234,6 +318,9 @@ async def process_job(job: dict[str, Any], deps: Deps) -> None:
     status = "unknown"
     try:
         try:
+            if int(job.get("attempts") or 1) > deps.max_attempts:
+                # reclaimed after its worker died: running it again could kill this one too
+                raise _Fail("too_many_attempts", transient=False)
             status = await _pipeline(job, deps)
             await deps.queue.complete(job["id"])
         except _Quiet:
@@ -281,6 +368,15 @@ async def run_once(deps: Deps) -> bool:
     return True
 
 
+def sweep_job_dirs(temp_root: str | None = None) -> None:
+    """Remove job directories (they hold page images) left behind by a killed worker."""
+    cutoff = time.time() - STALE_DIR_S
+    for path in Path(temp_root or tempfile.gettempdir()).glob(f"{JOB_DIR_PREFIX}*"):
+        with contextlib.suppress(OSError):
+            if path.stat().st_mtime < cutoff:
+                shutil.rmtree(path, ignore_errors=True)
+
+
 async def run_forever(
     deps: Deps, poll_seconds: float = 2.0, stop_event: asyncio.Event | None = None
 ) -> None:
@@ -292,6 +388,7 @@ async def run_forever(
         with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
             loop.add_signal_handler(sig, stop.set)
             installed.append(sig)
+    sweep_job_dirs(deps.temp_root)
     log.info("worker_started worker=%s", deps.worker_id)
     try:
         while not stop.is_set():

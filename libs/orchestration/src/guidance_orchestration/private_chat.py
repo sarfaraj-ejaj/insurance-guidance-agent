@@ -12,7 +12,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -27,14 +27,18 @@ from guidance_domain import (
     Outcome,
     Passage,
     Support,
+    TextSource,
 )
 from guidance_llm import ModelGateway, Task
 from guidance_reasoning import (
+    SCAN_NOTICE,
+    UNREADABLE_PAGES_NOTICE,
     Analysis,
     ClauseEffect,
     ClauseFinding,
     parse_analysis,
     parse_date,
+    scan_block,
     verify_analysis,
 )
 from guidance_safety import check_coverage_answer, mask_identifiers, rule_intent
@@ -55,6 +59,7 @@ from guidance_orchestration.chat import (
 from guidance_orchestration.private_passages import page_of
 from guidance_orchestration.private_prompts import load_private_prompt
 from guidance_orchestration.private_resolve import (
+    MISSING_START,
     Resolution,
     WaitingCalc,
     is_relevant,
@@ -85,6 +90,17 @@ LEAD = "The policy text you uploaded appears to say"
 CALC_INPUTS = (
     "Calculation inputs: the policy start date from your uploaded documents, the waiting period "
     "length from the quoted clause, and the treatment date stated in your question."
+)
+# Text read from a scan is our reading, never "the policy says" (Slice 6).
+LEAD_SCAN = "Our reading of your scan appears to say"
+SCAN_ANSWER_MESSAGE = f"Here is what our reading of your scan appears to say. {LIMITS_SENTENCE}"
+CALC_INPUTS_USER = (
+    "Calculation inputs: the policy start date you confirmed or corrected, the waiting period "
+    "length from the quoted clause, and the treatment date stated in your question."
+)
+MISSING_CONFIRM_START = (
+    "Please confirm the policy start date read from your scan. It is not used to apply the "
+    "waiting period until you do."
 )
 
 # Phrases that must never reach a user in a coverage answer (belt and braces on top of
@@ -125,6 +141,8 @@ class PrivateChatResult:
     finding_count: int = 0  # findings the model proposed
     verified_count: int = 0  # findings that survived verification
     calculation_count: int = 0
+    # Scan and unreadable-page notices; also inside ``answer.disclaimer`` and ``message``.
+    notices: list[str] = field(default_factory=list)
 
 
 class _PrivateRun(_Run):
@@ -135,6 +153,11 @@ class _PrivateRun(_Run):
         self.calculations = 0
         self.challenge_hits = 0
         self.offtopic_dropped = 0
+        self.notices: list[str] = []
+
+    def notice(self, text: str) -> None:
+        if text not in self.notices:
+            self.notices.append(text)
 
     def done(self, behaviour: Behaviour, message: str, answer: Answer | None = None) -> Any:
         log.info(
@@ -155,6 +178,11 @@ class _PrivateRun(_Run):
                 "total_ms": int((time.perf_counter() - self.started) * 1000),
             },
         )
+        if self.notices:
+            message = " ".join([message, *self.notices])
+            if answer is not None:
+                disclaimer = " ".join([answer.disclaimer, *self.notices])
+                answer = answer.model_copy(update={"disclaimer": disclaimer})
         return PrivateChatResult(
             behaviour,
             answer,
@@ -164,6 +192,7 @@ class _PrivateRun(_Run):
             self.findings,
             self.verified,
             self.calculations,
+            list(self.notices),
         )
 
 
@@ -199,9 +228,65 @@ async def _document_fields(
             continue
         for row in rows:
             name = row.get("name")
-            if isinstance(name, str) and row.get("value"):
+            if not isinstance(name, str):
+                continue
+            row = {**row, "document_id": doc_id}
+            if row.get("needs_confirmation"):
+                out.setdefault(f"pending:{doc_id}:{name}", row)
+            elif row.get("value"):
                 out.setdefault(name, row)
     return out
+
+
+def _start_date(
+    fields: dict[str, dict[str, Any]], findings: list[ClauseFinding], passages: dict[str, Passage]
+) -> tuple[dict[str, Any] | None, bool]:
+    """(usable start-date row or None, whether a scanned reading still needs confirmation).
+
+    Another document's date never stands in for the unconfirmed one of the document that holds
+    the waiting-period clause.
+    """
+    name = "policy_start_date"
+    pending = {
+        row["document_id"]
+        for key, row in fields.items()
+        if key.startswith("pending:") and key.endswith(f":{name}")
+    }
+    waiting = {
+        passages[f.passage_id].source_id
+        for f in findings
+        if f.effect is ClauseEffect.waiting_period and f.passage_id in passages
+    }
+    if pending & waiting:
+        return None, True
+    row = fields.get(name)
+    return row, row is None and bool(pending)
+
+
+async def _note_unreadable(
+    run: _PrivateRun, deps: PrivateDeps, user_id: str, document_ids: set[str]
+) -> None:
+    check = getattr(deps.fields, "has_unreadable_pages", None)
+    if check is None:
+        return
+    for doc_id in sorted(document_ids):
+        try:
+            if await check(user_id, doc_id):
+                run.notice(UNREADABLE_PAGES_NOTICE)
+                return
+        except Exception as exc:
+            log.warning("pages_failure", extra={"error": type(exc).__name__})
+
+
+def _confirm_start(res: Resolution, pending: bool) -> Resolution:
+    if pending and res.missing == [MISSING_START]:
+        return replace(res, missing=[MISSING_CONFIRM_START])
+    return res
+
+
+def _scan_gate(res: Resolution, findings: list[ClauseFinding]) -> Resolution:
+    reason = scan_block(res.outcome, findings)
+    return Resolution(Outcome.cannot_determine, [reason]) if reason else res
 
 
 def _locate(findings: list[ClauseFinding], passages: list[Passage]) -> list[ClauseFinding]:
@@ -257,15 +342,20 @@ async def _on_topic(
     return keep + [f for i, f in enumerate(doubtful) if i not in off]
 
 
-def _calculation_text(calc: WaitingCalc) -> str:
+def _calculation_text(calc: WaitingCalc, from_user: bool = False) -> str:
     period = f"{calc.days} days" if calc.days is not None else f"{calc.months} months"
     verdict = (
         "that waiting period appears to have been served"
         if calc.served
         else "that waiting period appears not to have ended yet"
     )
+    source = (
+        "Calculated from your documents and the policy start date you confirmed or corrected"
+        if from_user
+        else "Calculated from your documents"
+    )
     return (
-        f"Calculated from your documents: policy start {calc.start:%d %B %Y} plus a waiting "
+        f"{source}: policy start {calc.start:%d %B %Y} plus a waiting "
         f"period of {period} ends on {calc.end:%d %B %Y}; on the treatment date you gave "
         f"({calc.as_of:%d %B %Y}), {verdict}."
     )
@@ -317,7 +407,14 @@ async def _challenge(
     ):
         return None
     found = repair_effect(
-        ClauseFinding(passage_id=pid, page=page_of(passage), quote=quote.strip(), effect=want)
+        ClauseFinding(
+            passage_id=pid,
+            page=page_of(passage),
+            quote=quote.strip(),
+            effect=want,
+            read_by=passage.text_source,
+            quality=passage.quality,
+        )
     )
     return found if found.effect is want else None
 
@@ -332,6 +429,23 @@ _LEAD_BY_OUTCOME = {
 }
 
 
+def _lead(outcome: Outcome, scanned: bool) -> str:
+    text = _LEAD_BY_OUTCOME[outcome]
+    if scanned:
+        text = text.replace(LEAD, LEAD_SCAN).replace(
+            "The policy text you uploaded does", "Our reading of your scan does"
+        )
+    return text
+
+
+def _quoted(f: ClauseFinding, passage: Passage) -> str:
+    if passage.text_source is not TextSource.ocr:
+        return f'{LEAD}: "{f.quote}"'
+    page = page_of(passage) or f.page
+    where = f"page {page} of your scan" if page else "your scan"
+    return f'Our reading of {where} appears to say: "{f.quote}"'
+
+
 def _citation(f: ClauseFinding, passage: Passage) -> Citation:
     return Citation(
         id=new_id("cit"),
@@ -341,6 +455,7 @@ def _citation(f: ClauseFinding, passage: Passage) -> Citation:
         page=page_of(passage) or f.page,
         quote=f.quote,
         passage_id=passage.id,
+        read_by=passage.text_source,
     )
 
 
@@ -357,22 +472,30 @@ def build_private_answer(
     calculations: list[str],
     next_steps: list[str],
     question_id: str,
+    calc_inputs: str = CALC_INPUTS,
 ) -> Answer | None:
     """Domain ``Answer`` from a VERIFIED analysis. ``policy_says`` only with a cited finding."""
     by_id = {p.id: p for p in passages}
     citations: list[Citation] = []
-    claims = [AnswerClaim(text=_LEAD_BY_OUTCOME[analysis.outcome], basis=Basis.based_on_documents)]
+    claims: list[AnswerClaim] = []
     for i, f in enumerate(analysis.findings):
         passage = by_id.get(f.passage_id)
         if passage is None:
             continue  # no source, no claim
         cit = _citation(f, passage)
         citations.append(cit)
-        text = claim_texts.get(i) or f'{LEAD}: "{f.quote}"'
+        scanned = passage.text_source is TextSource.ocr
+        text = (None if scanned else claim_texts.get(i)) or _quoted(f, passage)
         claims.append(AnswerClaim(text=text, basis=Basis.policy_says, citation_ids=[cit.id]))
     if not citations:
         return None
-    claims[0] = claims[0].model_copy(update={"citation_ids": [c.id for c in citations]})
+    any_scanned = any(c.read_by is TextSource.ocr for c in citations)
+    lead = AnswerClaim(
+        text=_lead(analysis.outcome, any_scanned),
+        basis=Basis.based_on_documents,
+        citation_ids=[c.id for c in citations],
+    )
+    claims.insert(0, lead)
     wait_cits = [
         cit.id
         for f, cit in zip(analysis.findings, citations, strict=False)
@@ -383,7 +506,7 @@ def build_private_answer(
     ]
     assumptions = analysis.assumptions[:3]
     if calculations:
-        assumptions = [CALC_INPUTS, *assumptions[:2]]
+        assumptions = [calc_inputs, *assumptions[:2]]
     try:
         return Answer(
             answer_id=new_id("ans"),
@@ -518,6 +641,8 @@ async def _answer(
     finally:
         run.latencies["retrieve"] = int((time.perf_counter() - start) * 1000)
     run.passage_count = len(passages)
+    doc_ids = sorted({p.source_id for p in passages})
+    await _note_unreadable(run, deps, user_id, {*doc_ids, *(document_ids or [])})
     top = passages[0].score if passages else None
     if top is None or top < MIN_TOP_SCORE:
         return run.done(Behaviour.abstain, NO_DOCUMENT_MESSAGE)
@@ -544,21 +669,31 @@ async def _answer(
     run.verified = len(findings)
     if not findings:
         run.violation_codes = ["no_verified_findings"]
-        answer = _cannot_determine(run.request_id, list(parsed.missing))
+        missing = list(parsed.missing)
+        if any(p.text_source is TextSource.ocr for p in passages):
+            run.notice(SCAN_NOTICE)
+            missing = []  # model text written from a scan is not repeated
+        answer = _cannot_determine(run.request_id, missing)
         return run.done(Behaviour.abstain, CANNOT_DETERMINE_MESSAGE, answer)
 
-    doc_ids = sorted({p.source_id for p in passages})
     fields = await _document_fields(deps, user_id, doc_ids)
-    start_row = fields.get("policy_start_date")
+    start_row, pending = _start_date(fields, findings, by_id)
     start_date = parse_date(str(start_row["value"])) if start_row else None
     as_of = question_date(question)  # a date the user stated; never today's date, never guessed
-    res = resolve(findings, as_of=as_of, start=start_date)
+    res = _confirm_start(resolve(findings, as_of=as_of, start=start_date), pending)
+    res = _scan_gate(res, findings)
     if res.outcome is not Outcome.cannot_determine and not (res.calc and not res.calc.served):
         opposing = await _challenge(run, gateway, masked, passages, res, findings)
         if opposing is not None:
             run.challenge_hits += 1
             findings = [*findings, opposing]
-            res = resolve(findings, as_of=as_of, start=start_date)
+            res = _confirm_start(resolve(findings, as_of=as_of, start=start_date), pending)
+            res = _scan_gate(res, findings)
+    scanned = any(f.read_by is TextSource.ocr for f in findings)
+    if scanned:
+        run.notice(SCAN_NOTICE)
+        # Nothing the model wrote from scanned text is shown: it could restate or compute figures.
+        parsed = parsed.model_copy(update={"missing": [], "assumptions": []})
     analysis = Analysis(
         outcome=res.outcome,
         findings=findings,
@@ -566,10 +701,19 @@ async def _answer(
         or (list(parsed.missing) if res.outcome is Outcome.cannot_determine else []),
         assumptions=[*res.assumptions, *parsed.assumptions],
     )
-    calculations = [_calculation_text(res.calc)] if res.calc else []
+    from_user = bool(start_row and start_row.get("from_user"))
+    calculations = [_calculation_text(res.calc, from_user)] if res.calc else []
     run.calculations = len(calculations)
+    calc_inputs = CALC_INPUTS_USER if from_user else CALC_INPUTS
 
-    texts, steps = await _compose(run, deps, masked, analysis, calculations)
+    texts, steps = (
+        ({}, []) if scanned else await _compose(run, deps, masked, analysis, calculations)
+    )
+
+    def violations(a: Answer) -> list[str]:
+        found = check_coverage_answer(a, passages, scan_notice=SCAN_NOTICE, notices=run.notices)
+        return sorted({v.code for v in found})
+
     answer = build_private_answer(
         analysis,
         passages,
@@ -577,12 +721,15 @@ async def _answer(
         calculations,
         steps or ["Check your policy wording."],
         run.request_id,
+        calc_inputs,
     )
-    if answer is not None and check_coverage_answer(answer, passages):
+    if answer is not None and violations(answer):
         # Model wording tripped a check: fall back to the verified quotes only.
-        run.violation_codes = sorted({v.code for v in check_coverage_answer(answer, passages)})
-        answer = build_private_answer(analysis, passages, {}, calculations, [], run.request_id)
-        if answer is not None and check_coverage_answer(answer, passages):
+        run.violation_codes = violations(answer)
+        answer = build_private_answer(
+            analysis, passages, {}, calculations, [], run.request_id, calc_inputs
+        )
+        if answer is not None and violations(answer):
             answer = None
     if answer is None:
         return run.done(
@@ -592,4 +739,5 @@ async def _answer(
         )
     if answer.outcome is Outcome.cannot_determine:
         return run.done(Behaviour.answer, CANNOT_DETERMINE_MESSAGE, answer)
-    return run.done(Behaviour.answer, ANSWER_MESSAGE, answer)
+    message = SCAN_ANSWER_MESSAGE if scanned else ANSWER_MESSAGE
+    return run.done(Behaviour.answer, message, answer)

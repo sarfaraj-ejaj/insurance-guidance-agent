@@ -74,6 +74,31 @@ async def test_two_users_are_isolated_end_to_end(
         assert [d["id"] for d in la] == [ida] and [d["id"] for d in lb] == [idb]
         assert (await c.get(f"/v1/documents/{ida}", headers=a)).json()["page_count"] == 1
 
+        # fields, history and reprocess against the real store
+        url = f"/v1/documents/{ida}"
+        assert (await c.post(f"{url}/reprocess", headers=a)).status_code == 409  # still queued
+        deps_store = PgDocumentStore(engine)
+        await deps_store.set_status("user-a", ida, "ready")
+        await deps_store.save_fields(
+            "user-a",
+            ida,
+            [{"name": "sum_insured", "value": "500000", "page": 1, "text_source": "ocr"}],
+        )
+        body = {"action": "confirmed", "value": "500000", "expected_version": 0}
+        ja = {"X-Test-User-Id": "user-a"}
+        put = await c.put(f"{url}/fields/sum_insured", json=body, headers=ja)
+        assert put.status_code == 200 and put.json()["usable_value"] == "500000"
+        assert (await c.put(f"{url}/fields/sum_insured", json=body, headers=ja)).status_code == 409
+        assert (
+            await c.put(
+                f"{url}/fields/sum_insured", json=body, headers={"X-Test-User-Id": "user-b"}
+            )
+        ).status_code == 404
+        history = (await c.get(f"{url}/fields/sum_insured/history", headers=a)).json()
+        assert [v["version"] for v in history["versions"]] == [1]
+        assert (await c.get(url, headers=a)).json()["fields"][0]["needs_confirmation"] is False
+        assert (await c.post(f"{url}/reprocess", headers=b)).status_code == 404
+
         assert (await c.get(f"/v1/documents/{ida}", headers=b)).status_code == 404
         assert (await c.delete(f"/v1/documents/{ida}", headers=b)).status_code == 404
         assert len([p for p in (tmp_path / "blobs").rglob("*") if p.is_file()]) == 2

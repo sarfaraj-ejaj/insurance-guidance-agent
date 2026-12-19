@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from guidance_domain import Outcome
+from guidance_domain import Outcome, PageQuality, TextSource
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -25,6 +25,9 @@ class ClauseFinding(BaseModel):
     quote: str
     effect: ClauseEffect
     note: str = ""  # short paraphrase; must not contain numbers the user may rely on
+    # set by code from the passage, never by the model: how the quoted text was read
+    read_by: TextSource = TextSource.text_layer
+    quality: PageQuality = PageQuality.good
 
 
 class Analysis(BaseModel):

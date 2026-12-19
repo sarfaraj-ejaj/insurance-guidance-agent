@@ -1,39 +1,73 @@
-"""Run PDF parsing in a separate process with a hard time limit.
+"""Run document parsing and OCR in a separate, limited process.
 
-A hostile PDF can loop or exhaust memory inside the parser. The parent only waits for a result on
-a pipe; on timeout it kills the child, so the worker itself can never hang on a document.
+Uploads are hostile input. Each job gets:
 
-Bounds (also enforced inside the child, before anything is sent back):
+- a new process image (``exec``) with an empty environment except ``PATH``, locale,
+  ``OMP_THREAD_LIMIT=1`` and ``TMPDIR``: no database URL, no secrets;
+- its own session, so that the whole group (``tesseract`` included) is killed when the job ends,
+  times out or crashes;
+- a private directory (mode 0700) for temporary files, removed by the parent in ``finally``;
+- resource limits (below) and a wall-clock limit;
+- a result that comes back as size-capped JSON, so that a subverted child cannot make the parent
+  unpickle anything.
 
-- ``MAX_PAGES``: pages kept (the upload limit is 40; more means a validation mismatch).
-- ``MAX_TOTAL_CHARS``: total extracted characters kept (400 000 is far above a 40 page policy).
-- ``PARSE_TIMEOUT_S``: default wall-clock limit (60 s).
-- ``MEMORY_LIMIT_BYTES``: address-space limit for the child where the OS supports it (1.5 GiB).
+Limits:
+
+- ``PARSE_TIMEOUT_S`` (60 s): documents that are only read from their text layer.
+- ``DOCUMENT_BUDGET_S`` (10 min): the whole document, once the OCR engine has been called. It must
+  stay well below the queue's stale-job reclaim time (20 min).
+- ``MAX_PAGES`` / ``MAX_TOTAL_CHARS``: pages and characters kept.
+- ``MEMORY_LIMIT_BYTES`` (1.5 GiB address space), ``MAX_FILE_BYTES`` (64 MiB per file written),
+  ``MAX_OPEN_FILES`` (128), CPU seconds equal to the document budget, no core dumps.
+
+Not covered: the child can still use the network and read what this user can read. That needs a
+separate unprivileged container.
 """
 
-import multiprocessing as mp
+import contextlib
+import json
+import os
+import pickle
+import shutil
+import signal
+import stat
+import subprocess  # noqa: S404 - fixed argument list, no shell
+import sys
+import tempfile
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from guidance_ingestion import ExtractedDocument, NoTextLayer, PageText, extract_text
+from guidance_domain import PageQuality, TextSource
+from guidance_ingestion import ExtractedDocument, OcrEngine, PageText, Word
 
 MAX_PAGES = 40
 MAX_TOTAL_CHARS = 400_000
 PARSE_TIMEOUT_S = 60.0
+DOCUMENT_BUDGET_S = 600.0
 MEMORY_LIMIT_BYTES = 1_536 * 1024 * 1024
+MAX_FILE_BYTES = 64 * 1024 * 1024  # a page PNG can be about 12 MB
+MAX_OPEN_FILES = 128
+JOB_DIR_PREFIX = "guidance-job-"
+RESULT_NAME = "result.json"
+OCR_MARKER = "ocr-started"
 
 ParseFn = Callable[[bytes, str], ExtractedDocument]
 
 
 @dataclass(frozen=True)
 class ParseOutcome:
-    """``kind``: ok | no_text | unreadable | timeout | error. Only ``ok`` carries ``doc``."""
+    """``kind``: ok | unreadable | timeout | ocr_timeout | ocr_unavailable | error.
+
+    Only ``ok`` carries ``doc``; ``engine`` names the OCR engine if any page was read with it.
+    """
 
     kind: str
     doc: ExtractedDocument | None = None
     truncated: bool = False
     error_class: str | None = None
+    engine: str | None = None
 
 
 def bound(doc: ExtractedDocument) -> tuple[ExtractedDocument, bool]:
@@ -49,34 +83,76 @@ def bound(doc: ExtractedDocument) -> tuple[ExtractedDocument, bool]:
         text = page.text[:room]
         truncated = truncated or len(text) < len(page.text)
         used += len(text)
-        pages.append(PageText(page.number, text))
+        words = tuple(w for w in page.words if w.end <= len(text))
+        pages.append(replace(page, text=text, words=words))
     return ExtractedDocument(pages), truncated
 
 
-def _limit_memory() -> None:
+def _environment(job_dir: str) -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "OMP_THREAD_LIMIT": "1",
+        "TMPDIR": job_dir,
+    }
+    if "TESSDATA_PREFIX" in os.environ:
+        env["TESSDATA_PREFIX"] = os.environ["TESSDATA_PREFIX"]
+    return env
+
+
+def _page(raw: dict[str, Any]) -> PageText:
+    words = tuple(Word(**{**w, "bbox": tuple(w["bbox"])}) for w in raw.pop("words"))
+    return PageText(
+        **{
+            **raw,
+            "source": TextSource(raw["source"]),
+            "quality": PageQuality(raw["quality"]),
+            "reasons": tuple(raw["reasons"]),
+            "words": words,
+        }
+    )
+
+
+def _read_result(path: str) -> ParseOutcome:
+    """The child's answer. The directory was writable by it, so nothing here is trusted."""
     try:
-        import resource
-
-        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT_BYTES, MEMORY_LIMIT_BYTES))
-    except (ImportError, ValueError, OSError):
-        pass  # not available on this platform; the time limit still applies
-
-
-def _child(conn: Any, parse: ParseFn, data: bytes, content_type: str) -> None:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return ParseOutcome("error", error_class="BadResult")
+            body = f.read(MAX_FILE_BYTES + 1)
+    except OSError:
+        return ParseOutcome("error", error_class="ChildDied")  # memory limit, crash
     try:
-        _limit_memory()
-        try:
-            doc, truncated = bound(parse(data, content_type))
-            conn.send(ParseOutcome("ok", doc, truncated))
-        except NoTextLayer:
-            conn.send(ParseOutcome("no_text"))
-        except MemoryError:
-            conn.send(ParseOutcome("error", error_class="MemoryError"))
-        except Exception as exc:  # parser errors: only the class name leaves the child
-            kind = "unreadable" if type(exc).__name__ == "UnreadableDocument" else "error"
-            conn.send(ParseOutcome(kind, error_class=type(exc).__name__))
-    finally:
-        conn.close()
+        raw = json.loads(body)
+        pages = raw.pop("pages")
+        doc = None if pages is None else ExtractedDocument([_page(p) for p in pages])
+        return ParseOutcome(doc=doc, **raw)
+    except Exception:  # noqa: BLE001 - a partial or forged answer
+        return ParseOutcome("error", error_class="BadResult")
+
+
+def _wait(
+    proc: "subprocess.Popen[bytes]",
+    payload: bytes,
+    marker: str,
+    timeout_s: float,
+    budget_s: float,
+) -> bool:
+    """True if the child ended in time. The longer budget applies once OCR has started."""
+    start = time.monotonic()
+    try:
+        proc.communicate(payload, timeout=min(timeout_s, budget_s))
+        return True
+    except subprocess.TimeoutExpired:
+        if not os.path.lexists(marker):
+            return False
+    try:
+        proc.communicate(timeout=max(0.0, budget_s - (time.monotonic() - start)))
+        return True
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def parse_isolated(
@@ -84,25 +160,39 @@ def parse_isolated(
     content_type: str,
     *,
     timeout_s: float = PARSE_TIMEOUT_S,
-    parse: ParseFn = extract_text,
-    start_method: str | None = None,
+    budget_s: float = DOCUMENT_BUDGET_S,
+    parse: ParseFn | None = None,
+    ocr: OcrEngine | None = None,
+    temp_root: str | None = None,
 ) -> ParseOutcome:
-    """Blocking; call from a thread. ``spawn`` by default (safe with threads and DB engines)."""
-    ctx: Any = mp.get_context(start_method or "spawn")
-    recv, send = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_child, args=(send, parse, data, content_type), daemon=True)
-    proc.start()
-    send.close()
+    """Blocking; call from a thread.
+
+    Without ``parse``, the child runs ``extract_text`` with ``ocr`` (default: ``TesseractOcr``
+    writing inside the job directory). ``parse`` and ``ocr`` must be picklable.
+    """
+    job_dir = tempfile.mkdtemp(prefix=JOB_DIR_PREFIX, dir=temp_root)  # mode 0700
     try:
-        if not recv.poll(timeout_s):
-            return ParseOutcome("timeout")
+        payload = pickle.dumps((sys.path, job_dir, budget_s)) + pickle.dumps(
+            (parse, ocr, data, content_type)
+        )
+        proc = subprocess.Popen(  # noqa: S603 - fixed arguments
+            [sys.executable, "-I", "-m", "guidance_worker.child"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,  # parser messages can contain document text
+            env=_environment(job_dir),
+            cwd=job_dir,
+            start_new_session=True,
+        )
+        marker = os.path.join(job_dir, OCR_MARKER)
         try:
-            outcome = recv.recv()
-        except (EOFError, OSError):  # child died (memory limit, crash) without answering
-            return ParseOutcome("error", error_class="ChildDied")
-        return outcome if isinstance(outcome, ParseOutcome) else ParseOutcome("error")
+            finished = _wait(proc, payload, marker, timeout_s, budget_s)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)  # also anything the child left behind
+            proc.wait()
+        if not finished:
+            return ParseOutcome("ocr_timeout" if os.path.lexists(marker) else "timeout")
+        return _read_result(os.path.join(job_dir, RESULT_NAME))
     finally:
-        recv.close()
-        if proc.is_alive():
-            proc.kill()
-        proc.join(5)
+        shutil.rmtree(job_dir, ignore_errors=True)

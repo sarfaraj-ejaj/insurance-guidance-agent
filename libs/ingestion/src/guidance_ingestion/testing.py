@@ -1,7 +1,9 @@
-"""Clearly fake policy PDFs for tests and evals. Needs the ``fpdf2`` extra."""
+"""Test helpers: fake policy PDFs (need the ``fpdf2`` extra) and a fake OCR engine."""
 
 import random
 from datetime import date, timedelta
+
+from guidance_ingestion.ocr import Word
 
 _FIRST = ["Test", "Sample", "Demo", "Mock"]
 _LAST = ["Person", "Holder", "Insured", "Customer"]
@@ -95,3 +97,42 @@ def fake_policy_pdf(seed: int) -> bytes:
             ]
         )
     return bytes(pdf.output())
+
+
+def fake_words(
+    text: str, *, confidence: float = 96, override: dict[str, float] | None = None
+) -> list[Word]:
+    """Words as an engine would return them: one line per line of ``text``, one paragraph."""
+    words: list[Word] = []
+    for row, line in enumerate(text.split("\n")):
+        x = 10
+        for token in line.split():
+            conf = (override or {}).get(token, confidence)
+            box = (x, 10 + 40 * row, x + 10 * len(token), 40 + 40 * row)
+            words.append(Word(token, conf, box, line=row))
+            x += 10 * len(token) + 10
+    return words
+
+
+class FakeOcr:
+    """A scripted ``OcrEngine``: one reply (words or an exception) per page, in order."""
+
+    def __init__(
+        self,
+        replies: list[list[Word] | Exception],
+        *,
+        script: tuple[str, float] | None = None,
+    ) -> None:
+        self._replies = list(replies)
+        self._script = script
+        self.calls: list[bytes] = []  # the PNG given to each read
+
+    def read(self, png: bytes, *, lang: str, timeout_s: float) -> list[Word]:
+        self.calls.append(png)
+        reply = self._replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    def detect_script(self, png: bytes, *, timeout_s: float) -> tuple[str, float] | None:
+        return self._script

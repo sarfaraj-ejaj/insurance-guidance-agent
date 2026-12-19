@@ -3,19 +3,12 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
-from fpdf import FPDF
 from guidance_ingestion import FIELD_NAMES, ExtractedDocument, PageText
 from guidance_ingestion.testing import fake_policy_pdf
 from guidance_llm import FakeGateway, GatewayError
 from guidance_worker import process_job, run_forever, run_once
 from guidance_worker.isolation import MAX_PAGES, MAX_TOTAL_CHARS, bound
 from worker_fakes import OWNER, Harness
-
-
-def _blank_pdf() -> bytes:
-    pdf = FPDF()
-    pdf.add_page()
-    return bytes(pdf.output())
 
 
 async def test_idle_run_once(tmp_path):
@@ -37,6 +30,11 @@ async def test_happy_path(tmp_path, caplog):
     assert all(f["value"] is None for f in h.docs.fields["doc1"])  # fields stay optional
     assert h.queue.state["job1"] == "done"
     assert all(len(b) <= 16 for b in h.gateway.embed_calls)
+    assert all((r["text_source"], r["quality"]) == ("text_layer", "good") for r in rows)
+    assert [(p["page"], p["text_source"], p["engine"]) for p in h.docs.pages["doc1"]] == [
+        (1, "text_layer", None),
+        (2, "text_layer", None),
+    ]
     # nothing from the document or the owner in logs
     logs = caplog.text
     assert OWNER not in logs
@@ -53,16 +51,6 @@ async def test_embeds_in_batches_of_16(tmp_path):
     texts = [f"clause {i}" for i in range(40)]
     out = await __import__("guidance_worker.loop", fromlist=["_embed"])._embed(h.deps, texts)
     assert len(out) == 40 and [len(b) for b in h.gateway.embed_calls] == [16, 16, 8]
-
-
-async def test_scan_goes_to_needs_review(tmp_path):
-    h = Harness(tmp_path)
-    h.upload(_blank_pdf())
-    assert await run_once(h.deps) is True
-    assert h.docs.docs["doc1"]["status"] == "needs_review"
-    assert h.docs.docs["doc1"]["error_code"] == "ocr_not_supported"
-    assert h.queue.state["job1"] == "done"
-    assert "doc1" not in h.passages.rows
 
 
 async def test_corrupt_pdf_fails_without_retry(tmp_path):

@@ -28,7 +28,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from guidance_safety.answer_check import BANNED_CONCLUSION, Violation
+from guidance_safety.answer_check import (
+    BANNED_CONCLUSION,
+    MISSING_SCAN_NOTICE,
+    Violation,
+    has_notice,
+)
 from guidance_safety.banned import _NEG, _ZERO_WIDTH, find_banned, flatten
 
 PROMISED_OUTCOME = "promised_outcome"
@@ -46,6 +51,7 @@ CLAIM_VIOLATION_CODES: tuple[str, ...] = (
     TEMPLATE_URL,
     TEMPLATE_PHONE,
     EMPTY_LABEL,
+    MISSING_SCAN_NOTICE,
 )
 
 
@@ -436,9 +442,21 @@ def _check_text(item_code: str, field: str, text: str, *, template: bool) -> lis
     return out
 
 
-def check_claim_plan(rendered: Sequence[RenderedClaimItem]) -> list[Violation]:
-    """Violations in rendered items; quotes are checked only for injection and flat promises."""
+def check_claim_plan(
+    rendered: Sequence[RenderedClaimItem],
+    *,
+    read_by_ocr: bool = False,
+    scan_notice: str | None = None,
+    notices: Sequence[str] = (),
+) -> list[Violation]:
+    """Violations in rendered items; quotes are checked only for injection and flat promises.
+
+    Set ``read_by_ocr`` when any item rests on text read from a scan: ``scan_notice`` (the expected
+    wording) must then appear in ``notices``, the plan-level text shown with the checklist.
+    """
     out: list[Violation] = []
+    if read_by_ocr and not has_notice(scan_notice, notices):
+        out.append(Violation(MISSING_SCAN_NOTICE, "plan: scan items without the scan notice"))
     for item in rendered:
         if not item.label.strip():
             out.append(Violation(EMPTY_LABEL, f"{item.item_code}: label is empty"))
