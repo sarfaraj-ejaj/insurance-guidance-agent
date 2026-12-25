@@ -15,6 +15,7 @@ class RecordedCall:
     messages: list[Message]
     json_schema: dict[str, Any] | None
     timeout_s: float | None
+    max_tokens: int | None = None
 
 
 class FakeGateway:
@@ -40,8 +41,9 @@ class FakeGateway:
         *,
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
+        max_tokens: int | None = None,
     ) -> Completion:
-        self.calls.append(RecordedCall(task, list(messages), json_schema, timeout_s))
+        self.calls.append(RecordedCall(task, list(messages), json_schema, timeout_s, max_tokens))
         if not self._replies:
             raise GatewayError("FakeGateway has no scripted reply left")
         reply = self._replies.popleft()

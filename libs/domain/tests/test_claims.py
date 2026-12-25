@@ -154,7 +154,8 @@ _OUTCOME_WORDS = {
     "accepted",
     "rejected",
     "denied",
-    "status",
+    # "status" is allowed since Slice 7: ClaimCase.status is the generation state
+    # (generating/ready/failed), never an insurer decision.
 }
 
 

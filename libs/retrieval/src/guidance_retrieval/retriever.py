@@ -71,6 +71,55 @@ class Retriever:
         ranked = await self._reranker.rerank(query, fused)
         return SearchResult(ranked[:k], top_sim, len(text_hits))
 
+    async def search_many(
+        self, queries: list[str], *, filters: Filters | None = None, k: int = 5
+    ) -> list[SearchResult]:
+        """Like ``search_detailed`` per query, but all queries are embedded in one gateway call.
+
+        Results are in the order of ``queries``. If the batch embedding fails, every query falls
+        back to full text only (same as the single-query path).
+        """
+        if not queries:
+            return []
+        if k <= 0:
+            return [SearchResult([], None, 0) for _ in queries]
+        f = filters or Filters()
+        limit = max(k * 4, 20)
+        embeddings = await self._embed_many(queries)
+        return list(
+            await asyncio.gather(
+                *(
+                    self._one(q, emb, f, limit, k)
+                    for q, emb in zip(queries, embeddings, strict=True)
+                )
+            )
+        )
+
+    async def _one(
+        self, query: str, embedding: list[float] | None, f: Filters, limit: int, k: int
+    ) -> SearchResult:
+        text_hits, vec_hits = await asyncio.gather(
+            self._index.fulltext(query, f, limit),
+            self._index.vector(embedding, f, limit) if embedding is not None else _none(),
+        )
+        top_sim = max((h.rank_score for h in vec_hits), default=None)
+        fused = fuse([text_hits, vec_hits])
+        if not fused:
+            return SearchResult([], top_sim, len(text_hits))
+        ranked = await self._reranker.rerank(query, fused)
+        return SearchResult(ranked[:k], top_sim, len(text_hits))
+
+    async def _embed_many(self, queries: list[str]) -> list[list[float] | None]:
+        try:
+            embs = await self._gateway.embed(list(queries))
+        except Exception as exc:
+            log.warning("query embedding failed, using full text only: %s", type(exc).__name__)
+            return [None] * len(queries)
+        if len(embs) != len(queries):
+            log.warning("query embedding count mismatch, using full text only")
+            return [None] * len(queries)
+        return list(embs)
+
     async def _vector_branch(self, query: str, filters: Filters, limit: int) -> list[Hit]:
         try:
             embedding = (await self._gateway.embed([query]))[0]
@@ -78,3 +127,7 @@ class Retriever:
             log.warning("query embedding failed, using full text only: %s", type(exc).__name__)
             return []
         return await self._index.vector(embedding, filters, limit)
+
+
+async def _none() -> list[Hit]:
+    return []

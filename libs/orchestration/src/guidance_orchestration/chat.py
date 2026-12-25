@@ -22,7 +22,7 @@ from guidance_domain import (
     Passage,
     Support,
 )
-from guidance_llm import GatewayError, Message, ModelGateway, Task
+from guidance_llm import GatewayBusy, GatewayError, Message, ModelGateway, Task
 from guidance_retrieval import Filters
 from guidance_safety import (
     Violation,
@@ -33,6 +33,7 @@ from guidance_safety import (
 )
 from pydantic import ValidationError
 
+from guidance_orchestration.budget import CALL_CEILING_S, Deadline, call_kwargs
 from guidance_orchestration.prompts import Prompt, load_prompt
 from guidance_orchestration.relevance import passages_support_question
 
@@ -98,6 +99,12 @@ class _Run:
         self.compose_attempts = 0
         self.violation_codes: list[str] = []
         self.started = time.perf_counter()
+        # Slice 7. The public flow leaves these at their defaults (no deadline, busy is a failure
+        # like any other); the private flow sets them.
+        self.deadline: Deadline | None = None
+        self.stop_on_busy = False
+        self.truncated_count = 0  # calls whose output was cut by a token cap or the context
+        self.last_error: str | None = None  # code of the latest failed call, never text
 
     def done(self, behaviour: Behaviour, message: str, answer: Answer | None = None) -> Any:
         log.info(
@@ -116,24 +123,60 @@ class _Run:
         return PublicChatResult(behaviour, answer, message, dict(self.versions))
 
 
+class _Busy(Exception):
+    """The gateway has no room (``GatewayBusy``); the private flow stops at once."""
+
+
 async def _call(
-    run: _Run, gateway: ModelGateway, task: Task, prompt: Prompt, user: str, extra: str = ""
+    run: _Run,
+    gateway: ModelGateway,
+    task: Task,
+    prompt: Prompt,
+    user: str,
+    extra: str = "",
+    *,
+    max_tokens: int | None = None,
 ) -> dict[str, Any] | None:
-    """One schema-constrained model call. ``None`` means invalid output or a gateway failure."""
+    """One schema-constrained model call. ``None`` means invalid output or a gateway failure.
+
+    A reply the gateway marks as cut off (``truncated``) is never used: it counts as a failure.
+    With a deadline on the run, the call gets ``min(task ceiling, time left)``; with no time left
+    the call is not made.
+    """
     run.versions[prompt.name] = prompt.version_id
+    run.last_error = None
     messages = [Message(role="system", content=prompt.text), Message(role="user", content=user)]
     if extra:
         messages.append(Message(role="user", content=extra))
+    timeout: float | None = None
+    if run.deadline is not None:
+        timeout = run.deadline.timeout_for(CALL_CEILING_S.get(task, 30.0))
+        if timeout is None:
+            run.last_error = "over_budget"
+            return None
+    kwargs = call_kwargs(gateway, timeout_s=timeout, max_tokens=max_tokens)
     start = time.perf_counter()
     try:
-        completion = await gateway.complete(task, messages, json_schema=prompt.schema)
+        completion = await gateway.complete(task, messages, json_schema=prompt.schema, **kwargs)
+    except GatewayBusy as exc:
+        run.last_error = exc.code
+        log.warning("model_failure", extra={"task": task.value, "error": type(exc).__name__})
+        if run.stop_on_busy:
+            raise _Busy from exc
+        return None
     except GatewayError as exc:
+        run.last_error = exc.code
         log.warning("model_failure", extra={"task": task.value, "error": type(exc).__name__})
         return None
     finally:
         run.latencies[task.value] = run.latencies.get(task.value, 0) + int(
             (time.perf_counter() - start) * 1000
         )
+    if completion.truncated != "none":
+        run.truncated_count += 1
+        run.last_error = f"truncated_{completion.truncated}"
+        log.warning("model_truncated", extra={"task": task.value, "kind": completion.truncated})
+        return None
     return completion.parsed
 
 

@@ -22,6 +22,9 @@ from guidance_db.session import session_scope
 
 Row = dict[str, Any]
 
+STALE_MINUTES = 15
+CASE_STATUSES = ("generating", "ready", "failed")
+
 _CASE_COLUMNS = (
     "id",
     "owner_user_id",
@@ -35,6 +38,11 @@ _CASE_COLUMNS = (
     "generated_at",
     "created_at",
     "updated_at",
+    # A generation that has not touched the row for STALE_MINUTES reads as failed (no job needed).
+    "CASE WHEN status = 'generating' AND updated_at < now() - make_interval(mins => "
+    f"{STALE_MINUTES}) THEN 'failed' ELSE status END AS status",
+    "progress_done",
+    "progress_total",
 )
 _CASE_SELECT = "SELECT " + ", ".join(_CASE_COLUMNS) + " FROM claim_case"  # noqa: S608
 _CASE_REQUIRED = ("claim_type", "policy_document_id", "generator_version", "catalogue_version")
@@ -134,11 +142,23 @@ def _load_items(s: Session, case_id: str) -> list[Row]:
     return [dict(r) for r in rows]
 
 
+def _with_progress(case: Row) -> Row:
+    done, total = case.pop("progress_done"), case.pop("progress_total")
+    case["progress"] = None if done is None else {"done": done, "total": total}
+    return case
+
+
+def _check_status(status: str) -> str:
+    if status not in CASE_STATUSES:
+        raise ValueError(f"unknown claim status {status!r}")
+    return status
+
+
 def _load_case(s: Session, case_id: str) -> Row | None:
     row = s.execute(text(_CASE_SELECT + " WHERE id = :c"), {"c": case_id}).mappings().first()
     if row is None:
         return None
-    case = dict(row)
+    case = _with_progress(dict(row))
     case["items"] = _load_items(s, case_id)
     return case
 
@@ -155,7 +175,9 @@ class PgClaimStore:
         case: Mapping[str, Any],
         items: Sequence[Mapping[str, Any]],
         max_open: int | None,
+        status: str,
     ) -> Row:
+        _check_status(status)
         for col in _CASE_REQUIRED:
             if case.get(col) is None:
                 raise ValueError(f"claim case is missing {col!r}")
@@ -171,6 +193,7 @@ class PgClaimStore:
             "gen": case["generator_version"],
             "cat": case["catalogue_version"],
             "generated_at": case.get("generated_at"),
+            "status": status,
         }
         item_rows = [
             _item_params(user_id, case_id, i, it, *_initial_state(it)) for i, it in enumerate(items)
@@ -188,8 +211,10 @@ class PgClaimStore:
                 text(
                     "INSERT INTO claim_case (id, owner_user_id, claim_type, policy_document_id, "  # noqa: S608
                     "admission_date, discharge_date, event_date, generator_version, "
-                    "catalogue_version, generated_at) VALUES (:id, :uid, :claim_type, :doc, "
-                    ":admission, :discharge, :event, :gen, :cat, COALESCE(:generated_at, now()))"
+                    "catalogue_version, generated_at, status) "
+                    "VALUES (:id, :uid, :claim_type, :doc, "
+                    ":admission, :discharge, :event, :gen, :cat, COALESCE(:generated_at, now()), "
+                    ":status)"
                 ),
                 params,
             )
@@ -206,7 +231,7 @@ class PgClaimStore:
     def _list_cases(self, user_id: str) -> list[Row]:
         with session_scope(user_id, engine=self._engine) as s:
             cases = [
-                dict(r)
+                _with_progress(dict(r))
                 for r in s.execute(text(_CASE_SELECT + " ORDER BY created_at DESC, id"))
                 .mappings()
                 .all()
@@ -221,6 +246,31 @@ class PgClaimStore:
             by_state = by_case.get(case["id"], dict.fromkeys(_STATES, 0))
             case["counts"] = {**by_state, "total": sum(by_state.values())}
         return cases
+
+    def _set_progress(self, user_id: str, case_id: str, done: int, total: int) -> Row | None:
+        if not 0 <= done <= total:
+            raise ValueError("progress needs 0 <= done <= total")
+        with session_scope(user_id, engine=self._engine) as s:
+            updated = s.execute(
+                text(
+                    "UPDATE claim_case SET progress_done = :d, progress_total = :t, "
+                    "updated_at = now() WHERE id = :id RETURNING id"
+                ),
+                {"d": done, "t": total, "id": case_id},
+            ).first()
+            return None if updated is None else _load_case(s, case_id)
+
+    def _set_status(self, user_id: str, case_id: str, status: str) -> Row | None:
+        _check_status(status)
+        with session_scope(user_id, engine=self._engine) as s:
+            updated = s.execute(
+                text(
+                    "UPDATE claim_case SET status = :st, updated_at = now() "
+                    "WHERE id = :id RETURNING id"
+                ),
+                {"st": status, "id": case_id},
+            ).first()
+            return None if updated is None else _load_case(s, case_id)
 
     def _set_item_state(
         self, user_id: str, case_id: str, item_id: str, state: str, now: datetime
@@ -354,6 +404,7 @@ class PgClaimStore:
         items: Sequence[Mapping[str, Any]],
         *,
         max_open: int | None = None,
+        status: str = "ready",
     ) -> Row:
         """Insert the case and all its items in ONE transaction; returns the case with ``items``.
 
@@ -363,18 +414,32 @@ class PgClaimStore:
         in the order given; each needs ``item_code``, ``category``, ``found``, ``label_code`` and
         may carry the evidence columns, ``rule`` (dict), ``due_date``, ``conflict``, ``state``.
         With ``max_open`` the per-user limit is checked atomically and ``ClaimLimitExceeded`` is
-        raised. A document that is not the user's, or any violated CHECK, raises a
+        raised. ``status`` (``generating|ready|failed``, default ready) is the generation state;
+        a generating case has no progress until ``set_progress``.
+        A document that is not the user's, or any violated CHECK, raises a
         ``sqlalchemy.exc.DBAPIError`` and nothing is stored.
         """
-        return await asyncio.to_thread(self._create_case, user_id, case, items, max_open)
+        return await asyncio.to_thread(self._create_case, user_id, case, items, max_open, status)
 
     async def get_case(self, user_id: str, case_id: str) -> Row | None:
-        """The case with ``items`` ordered by position; None when not the user's or missing."""
+        """The case with ``items`` ordered by position, ``status`` and ``progress`` (None or
+        ``{"done", "total"}``); a ``generating`` case idle for 15 minutes reads as ``failed``.
+        None when not the user's or missing."""
         return await asyncio.to_thread(self._get_case, user_id, case_id)
 
     async def list_cases(self, user_id: str) -> list[Row]:
         """Case rows (newest first) with ``counts`` = items by state plus ``total``; no items."""
         return await asyncio.to_thread(self._list_cases, user_id)
+
+    async def set_progress(self, user_id: str, case_id: str, done: int, total: int) -> Row | None:
+        """Record ``done`` of ``total`` steps (``0 <= done <= total``, else ``ValueError``) and
+        touch ``updated_at``. The updated case, or None when not the user's."""
+        return await asyncio.to_thread(self._set_progress, user_id, case_id, done, total)
+
+    async def set_status(self, user_id: str, case_id: str, status: str) -> Row | None:
+        """Set ``generating|ready|failed`` (else ``ValueError``) and touch ``updated_at``.
+        The updated case, or None when not the user's."""
+        return await asyncio.to_thread(self._set_status, user_id, case_id, status)
 
     async def set_item_state(
         self, user_id: str, case_id: str, item_id: str, state: str, now: datetime

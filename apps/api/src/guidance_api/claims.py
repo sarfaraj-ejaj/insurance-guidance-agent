@@ -7,6 +7,7 @@ or phrase can say a claim is accepted, approved or paid. Logs carry counts and t
 never ids of users or documents, dates or quotes.
 """
 
+import asyncio
 import re
 import time
 from collections.abc import Iterator, Sequence
@@ -19,6 +20,8 @@ from guidance_core import GuidanceError, NotFoundError, ValidationError, get_log
 from guidance_db import ClaimLimitExceeded
 from guidance_domain import (
     Basis,
+    ClaimProgress,
+    ClaimStatus,
     ClaimType,
     ItemCategory,
     ItemState,
@@ -33,7 +36,8 @@ from guidance_reasoning.claim_wording import (
 )
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from guidance_api.claim_wiring import ClaimRuntime, Row, build_runtime
+from guidance_api.claim_wiring import ClaimRuntime, ProgressFn, Row, build_runtime
+from guidance_api.common import model_error
 from guidance_api.deps import UserId, get_runtime
 
 if TYPE_CHECKING:
@@ -42,6 +46,13 @@ if TYPE_CHECKING:
 log = get_logger("guidance_api")
 
 UNAVAILABLE = "Claim checklists are temporarily unavailable. Please try again later."
+GENERATING_MESSAGE = "Your checklist is being prepared. Check again in a few seconds."
+FAILED_MESSAGE = "The checklist could not be created. Please try again."
+CLAIM_BUDGET_S = 120.0  # same as the flow's own budget (guidance_orchestration.budget)
+BACKSTOP_S = CLAIM_BUDGET_S + 10.0  # the route's own stop if the flow does not return
+PENDING_VERSION = "pending"  # placeholder until the flow has produced the real versions
+# Fixed failure codes written to the log (never a message): the only thing recorded about why.
+FAILURE_CODES = ("gateway_busy", "request_timeout", "generation_failed", "storage_failed")
 MAX_OPEN_CASES = 10
 MAX_SUPPORTING = 3
 PAST_DAYS = 3653  # about 10 years
@@ -117,8 +128,36 @@ class ItemOut(BaseModel):
     state: ItemState
 
 
+class CreateAccepted(BaseModel):
+    """202: the checklist is being built; poll ``GET /v1/private/claims/{case_id}``."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"case_id": "clm_0123abcd", "status": "generating"}]}
+    )
+
+    case_id: str
+    status: ClaimStatus
+
+
 class CaseOut(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "id": "clm_0123abcd",
+                    "status": "generating",
+                    "progress": {"done": 2, "total": 5},
+                    "message": GENERATING_MESSAGE,
+                    "items": [],
+                }
+            ]
+        }
+    )
+
     id: str
+    status: ClaimStatus
+    progress: ClaimProgress | None
+    message: str | None
     claim_type: ClaimType
     policy_document_id: str
     admission_date: date | None
@@ -138,6 +177,7 @@ class CaseOut(BaseModel):
 
 class CaseSummary(BaseModel):
     id: str
+    status: ClaimStatus
     claim_type: ClaimType
     generated_at: datetime
     counts: dict[str, int]
@@ -228,9 +268,25 @@ def _item_out(rt: ClaimRuntime, row: Row) -> ItemOut:
     )
 
 
+def _status_of(row: Row) -> ClaimStatus:
+    return ClaimStatus(row.get("status") or ClaimStatus.ready)
+
+
+def _progress_of(row: Row) -> ClaimProgress | None:
+    raw = row.get("progress")
+    return None if not raw else ClaimProgress(done=raw["done"], total=raw["total"])
+
+
 def _case_out(rt: ClaimRuntime, row: Row, newer: int, notices: list[str]) -> CaseOut:
+    status = _status_of(row)
     return CaseOut(
         id=str(row["id"]),
+        status=status,
+        progress=_progress_of(row),
+        message={
+            ClaimStatus.generating: GENERATING_MESSAGE,
+            ClaimStatus.failed: FAILED_MESSAGE,
+        }.get(status),
         claim_type=ClaimType(row["claim_type"]),
         policy_document_id=row["policy_document_id"],
         admission_date=row.get("admission_date"),
@@ -317,16 +373,32 @@ async def _usable_documents(
     return policy, extra
 
 
+def _failure_error(exc: BaseException) -> GuidanceError:
+    """The fixed API error for any generation failure; the message of ``exc`` is never read."""
+    return model_error(exc) or ClaimUnavailableError(UNAVAILABLE)
+
+
 async def _generate(
-    rt: ClaimRuntime, user_id: str, claim_type: ClaimType, doc_ids: list[str], dates: ClaimDates
+    rt: ClaimRuntime,
+    user_id: str,
+    claim_type: ClaimType,
+    doc_ids: list[str],
+    dates: ClaimDates,
+    docs: Sequence[Row] = (),
+    on_progress: ProgressFn | None = None,
 ) -> "ClaimPlanResult":
     start = time.perf_counter()
+    hashes = {d["id"]: d["sha256"] for d in docs if d.get("sha256")}
     async with rt.gate:
         try:
-            plan = await rt.generate(user_id, claim_type, doc_ids, dates)
+            async with asyncio.timeout(BACKSTOP_S):
+                plan = await rt.generate(
+                    user_id, claim_type, doc_ids, dates,
+                    on_progress=on_progress, document_hashes=hashes,
+                )  # fmt: skip
         except Exception as exc:  # incl. ClaimUnavailable: say nothing about why
             log.error("claim_generation_failure type=%s", type(exc).__name__)
-            raise ClaimUnavailableError(UNAVAILABLE) from None
+            raise _failure_error(exc) from None
     log.info(
         "claim_generated type=%s docs=%d items=%d found=%d latency_ms=%d",
         claim_type.value,
@@ -359,10 +431,107 @@ async def _respond(rt: ClaimRuntime, user_id: str, row: Row) -> CaseOut:
 router = APIRouter()
 
 
-@router.post("/v1/private/claims", status_code=201, response_model=CaseOut)
+class _ProgressWriter:
+    """Writes ``set_progress`` for the flow's sync ``on_progress`` hook.
+
+    The hook only gets two counts. Writes run as tasks, one at a time and never backwards, and
+    ``drain`` waits for them before the final status is written. A failed write is logged by
+    exception class only and never stops the generation.
+    """
+
+    def __init__(self, rt: ClaimRuntime, user_id: str, case_id: str) -> None:
+        self._rt, self._user, self._case = rt, user_id, case_id
+        self._lock = asyncio.Lock()
+        self._last = -1
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def __call__(self, done: int, total: int) -> None:
+        task = asyncio.get_running_loop().create_task(self._write(done, total))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _write(self, done: int, total: int) -> None:
+        async with self._lock:
+            if done <= self._last:
+                return
+            try:
+                await self._rt.store.set_progress(self._user, self._case, done, total)
+                self._last = done
+            except Exception as exc:
+                log.warning("claim_progress_failure type=%s", type(exc).__name__)
+
+    async def drain(self) -> None:
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+
+
+async def _mark_failed(rt: ClaimRuntime, user_id: str, case_id: str, code: str) -> None:
+    log.error("claim_generation_failed code=%s", code)
+    try:
+        await rt.store.set_status(user_id, case_id, ClaimStatus.failed.value)
+    except Exception as exc:  # the stale rule (15 minutes idle reads as failed) is the backstop
+        log.error("claim_status_failure type=%s", type(exc).__name__)
+
+
+async def _run_generation(
+    rt: ClaimRuntime,
+    user_id: str,
+    case_id: str,
+    claim_type: ClaimType,
+    policy: Row,
+    extra: Sequence[Row],
+    dates: ClaimDates,
+) -> None:
+    """Background: generate, store the items, then (and only then) mark the case ready.
+
+    Ends in ``ready`` or ``failed``. Failure codes are fixed labels, never text. A read that says
+    ``failed`` (the case went stale while the model was running) is final: nothing is written.
+    """
+    progress = _ProgressWriter(rt, user_id, case_id)
+    try:
+        doc_ids = [policy["id"], *(d["id"] for d in extra)]
+        try:
+            plan = await _generate(
+                rt, user_id, claim_type, doc_ids, dates, (policy, *extra), on_progress=progress
+            )
+        finally:
+            await progress.drain()
+        items = _rows(rt, plan, policy["id"], (policy, *extra))
+        updates = rt.mappers.case_row(
+            claim_type=claim_type, policy_document_id=policy["id"], dates=dates, result=plan
+        )
+        with _storage():
+            current = await rt.store.get_case(user_id, case_id)
+            if current is None or _status_of(current) is not ClaimStatus.generating:
+                return  # deleted, or already failed: a failed read is final, never write ready
+            await rt.store.replace_items(user_id, case_id, items, False, case_updates=updates)
+            await rt.store.set_status(user_id, case_id, ClaimStatus.ready.value)
+    except GuidanceError as exc:
+        code = exc.code if exc.code in FAILURE_CODES else "generation_failed"
+        await _mark_failed(rt, user_id, case_id, code)
+    except Exception:
+        await _mark_failed(rt, user_id, case_id, "generation_failed")
+
+
+@router.post(
+    "/v1/private/claims",
+    status_code=202,
+    response_model=CreateAccepted,
+    responses={
+        202: {
+            "description": "Accepted. Poll GET /v1/private/claims/{case_id} until status is "
+            "ready or failed.",
+            "content": {
+                "application/json": {"example": {"case_id": "clm_0123abcd", "status": "generating"}}
+            },
+        },
+        409: {"description": "Policy not ready or open-case limit reached."},
+        503: {"description": "Temporarily unavailable. Fixed body."},
+    },
+)
 async def create_claim(
     body: CreateClaimRequest, user_id: UserId, rt: Runtime, request: Request
-) -> CaseOut:
+) -> CreateAccepted:
     dates = ClaimDates(
         admission=body.admission_date, discharge=body.discharge_date, event=body.event_date
     )
@@ -373,18 +542,29 @@ async def create_claim(
     with _storage():
         if await rt.store.count_open(user_id) >= MAX_OPEN_CASES:
             raise _limit_error()
-    doc_ids = [policy["id"], *(d["id"] for d in extra)]
-    plan = await _generate(rt, user_id, body.claim_type, doc_ids, dates)
-    case = rt.mappers.case_row(
-        claim_type=body.claim_type, policy_document_id=policy["id"], dates=dates, result=plan
-    )
-    items = _rows(rt, plan, policy["id"], (policy, *extra))
+    case = {
+        "claim_type": body.claim_type.value,
+        "policy_document_id": policy["id"],
+        "admission_date": dates.admission,
+        "discharge_date": dates.discharge,
+        "event_date": dates.event,
+        "generator_version": PENDING_VERSION,
+        "catalogue_version": PENDING_VERSION,
+    }
     try:
         with _storage():
-            row = await rt.store.create_case(user_id, case, items, max_open=MAX_OPEN_CASES)
+            row = await rt.store.create_case(
+                user_id, case, [], max_open=MAX_OPEN_CASES, status=ClaimStatus.generating.value
+            )
     except ClaimLimitExceeded:
         raise _limit_error() from None
-    return await _respond(rt, user_id, row)
+    case_id = str(row["id"])
+    task = asyncio.get_running_loop().create_task(
+        _run_generation(rt, user_id, case_id, body.claim_type, policy, extra, dates)
+    )
+    rt.tasks.add(task)
+    task.add_done_callback(rt.tasks.discard)
+    return CreateAccepted(case_id=case_id, status=ClaimStatus.generating)
 
 
 @router.get("/v1/private/claims", response_model=CaseList)
@@ -395,6 +575,7 @@ async def list_claims(user_id: UserId, rt: Runtime) -> CaseList:
         cases=[
             CaseSummary(
                 id=str(r["id"]),
+                status=_status_of(r),
                 claim_type=ClaimType(r["claim_type"]),
                 generated_at=r["generated_at"],
                 counts=dict(r.get("counts", {})),
@@ -481,6 +662,9 @@ async def refresh_claim(case_id: str, user_id: UserId, rt: Runtime) -> CaseOut:
     """Regenerate from the same claim type and dates; ticks are kept by item code. The primary
     policy plus any supporting document the old items cite (and that still exists) are used."""
     row = await _own_case(rt, user_id, case_id)
+    was = _status_of(row)
+    if was is ClaimStatus.generating:
+        raise ClaimConflictError("This checklist is still being prepared.", code="claim_generating")
     cited = [
         r["document_id"]
         for r in row.get("items", [])
@@ -491,7 +675,7 @@ async def refresh_claim(case_id: str, user_id: UserId, rt: Runtime) -> CaseOut:
     )
     claim_type, dates = ClaimType(row["claim_type"]), _dates_of(row)
     plan = await _generate(
-        rt, user_id, claim_type, [policy["id"], *(d["id"] for d in extra)], dates
+        rt, user_id, claim_type, [policy["id"], *(d["id"] for d in extra)], dates, (policy, *extra)
     )
     items = _rows(rt, plan, policy["id"], (policy, *extra))
     updates = rt.mappers.case_row(
@@ -499,6 +683,8 @@ async def refresh_claim(case_id: str, user_id: UserId, rt: Runtime) -> CaseOut:
     )
     with _storage():
         updated = await rt.store.replace_items(user_id, case_id, items, True, case_updates=updates)
+        if updated is not None and was is ClaimStatus.failed:  # a refresh retries a failed case
+            updated = await rt.store.set_status(user_id, case_id, ClaimStatus.ready.value)
     if updated is None:
         raise _not_found()
     return await _respond(rt, user_id, updated)

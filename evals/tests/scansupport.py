@@ -57,6 +57,7 @@ class BlankGateway(WideCopierGateway):
         *,
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
+        max_tokens: int | None = None,
     ) -> Completion:
         return Completion(text="{}", parsed={}, model="blank")
 

@@ -702,3 +702,144 @@ def test_migration_0005_round_trip(fresh_db: tuple[str, str]) -> None:
         run_migrations(owner, "upgrade", "head")
     finally:
         app_e.dispose()
+
+
+# ---- generation status and progress (migration 0007) ---------------------------------------
+
+
+def age(app: Engine, user: str, case_id: str, minutes: int) -> None:
+    with session_scope(user, engine=app) as s:
+        s.execute(
+            text(
+                "UPDATE claim_case SET updated_at = now() - make_interval(mins => :m) WHERE id = :i"
+            ),
+            {"m": minutes, "i": case_id},
+        )
+
+
+def test_existing_style_case_defaults_to_ready_without_progress(
+    engines: dict[str, Engine], store: PgClaimStore
+) -> None:
+    user = uid("a")
+    doc = new_doc(engines["app"], user)
+    got = asyncio.run(store.create_case(user, case_dict(doc), []))
+    assert got["status"] == "ready" and got["progress"] is None
+
+
+def test_generating_case_progress_and_status_lifecycle(
+    engines: dict[str, Engine], store: PgClaimStore
+) -> None:
+    app, user, other = engines["app"], uid("a"), uid("b")
+    doc = new_doc(app, user)
+    case = asyncio.run(store.create_case(user, case_dict(doc), [], status="generating"))
+    cid = case["id"]
+    assert case["status"] == "generating" and case["progress"] is None
+    got = asyncio.run(store.set_progress(user, cid, 2, 5))
+    assert got and got["progress"] == {"done": 2, "total": 5} and got["status"] == "generating"
+    assert asyncio.run(store.set_progress(user, cid, 5, 5))
+    # another user cannot change it and sees nothing
+    assert asyncio.run(store.set_progress(other, cid, 1, 2)) is None
+    assert asyncio.run(store.set_status(other, cid, "failed")) is None
+    again = asyncio.run(store.get_case(user, cid))
+    assert again and again["progress"] == {"done": 5, "total": 5}
+    ready = asyncio.run(store.set_status(user, cid, "ready"))
+    assert ready and ready["status"] == "ready"
+    listed = asyncio.run(store.list_cases(user))
+    assert listed[0]["status"] == "ready" and listed[0]["progress"] == {"done": 5, "total": 5}
+    assert asyncio.run(store.set_status(user, "clm_missing", "ready")) is None
+
+
+def test_progress_and_status_checks(engines: dict[str, Engine], store: PgClaimStore) -> None:
+    app, user = engines["app"], uid("a")
+    doc = new_doc(app, user)
+    cid = asyncio.run(store.create_case(user, case_dict(doc), []))["id"]
+    for done, total in ((3, 2), (-1, 2)):
+        with pytest.raises(ValueError):
+            asyncio.run(store.set_progress(user, cid, done, total))
+    with pytest.raises(ValueError):
+        asyncio.run(store.set_status(user, cid, "done"))
+    with pytest.raises(ValueError):
+        asyncio.run(store.create_case(user, case_dict(doc), [], status="done"))
+    # the database enforces the same rules
+    for sql, name in (
+        ("UPDATE claim_case SET status = 'done'", "claim_case_status_check"),
+        (
+            "UPDATE claim_case SET progress_done = 3, progress_total = 2",
+            "claim_case_progress_check",
+        ),
+        (
+            "UPDATE claim_case SET progress_done = -1, progress_total = 2",
+            "claim_case_progress_check",
+        ),
+        (
+            "UPDATE claim_case SET progress_done = 1, progress_total = NULL",
+            "claim_case_progress_check",
+        ),
+    ):
+        with pytest.raises(DBAPIError) as info, session_scope(user, engine=app) as s:
+            s.execute(text(sql))
+        assert constraint_of(info.value) == name, sql
+
+
+def test_stale_generating_case_reads_as_failed(
+    engines: dict[str, Engine], store: PgClaimStore
+) -> None:
+    app, user, other = engines["app"], uid("a"), uid("b")
+    doc = new_doc(app, user)
+    fresh = asyncio.run(store.create_case(user, case_dict(doc), [], status="generating"))["id"]
+    stale = asyncio.run(store.create_case(user, case_dict(doc), [], status="generating"))["id"]
+    done = asyncio.run(store.create_case(user, case_dict(doc), []))["id"]
+    age(app, user, fresh, 14)
+    age(app, user, stale, 16)
+    age(app, user, done, 600)
+    status = {c["id"]: c["status"] for c in asyncio.run(store.list_cases(user))}
+    assert status == {fresh: "generating", stale: "failed", done: "ready"}
+    got = asyncio.run(store.get_case(user, stale))
+    assert got and got["status"] == "failed"
+    # progress moves updated_at, so a live generation never goes stale
+    asyncio.run(store.set_progress(user, stale, 1, 4))
+    live = asyncio.run(store.get_case(user, stale))
+    assert live and live["status"] == "generating"
+    assert other not in status
+
+
+def test_status_columns_keep_cross_user_isolation(
+    engines: dict[str, Engine], store: PgClaimStore
+) -> None:
+    app = engines["app"]
+    a, b = uid("a"), uid("b")
+    ids = seed(app, a)
+    with session_scope(b, engine=app) as s:
+        res = s.execute(
+            text("UPDATE claim_case SET status = 'failed', progress_done = 0, progress_total = 1")
+        )
+        assert cast("CursorResult[Any]", res).rowcount == 0
+    got = asyncio.run(store.get_case(a, ids["case"]))
+    assert got and got["status"] == "ready"
+
+
+def test_migration_0007_round_trip(fresh_db: tuple[str, str]) -> None:
+    owner, app = fresh_db
+    run_migrations(owner, "upgrade", "head")
+    app_e = make_engine(app)
+    try:
+        user = uid("a")
+        seed(app_e, user)
+        run_migrations(owner, "downgrade", "0006")
+        with app_e.connect() as c:
+            cols = {
+                r[0]
+                for r in c.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name = 'claim_case'"
+                    )
+                )
+            }
+        assert not cols & {"status", "progress_done", "progress_total"}
+        assert count(app_e, user, "claim_case") == 1  # the case survives the round trip
+        run_migrations(owner, "upgrade", "head")
+        got = asyncio.run(PgClaimStore(app_e).list_cases(user))
+        assert got[0]["status"] == "ready" and got[0]["progress"] is None
+    finally:
+        app_e.dispose()

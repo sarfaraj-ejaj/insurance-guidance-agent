@@ -173,9 +173,9 @@ async def test_counts_and_versions_for_the_standard_policy():
     assert (c.groups_failed, c.violations, c.conflicts) == (0, 0, 0)
     assert c.topics_found == 6 and c.topics_missing == 0
     assert result.prompt_versions == {
-        "claim_extract_deadlines": "claim_extract_deadlines.v1",
-        "claim_extract_documents": "claim_extract_documents.v1",
-        "claim_extract_routes": "claim_extract_routes.v1",
+        "claim_extract_deadlines": "claim_extract_deadlines.v2",
+        "claim_extract_documents": "claim_extract_documents.v2",
+        "claim_extract_routes": "claim_extract_routes.v2",
     }
     assert result.generated_at.year == 2026 and result.catalogue_version
     cats = [i.category for i in result.items]
@@ -592,7 +592,7 @@ async def test_log_line_has_counts_and_versions_only(caplog):  # noqa: ANN001
     assert len(records) == 1
     rec = records[0]
     assert rec.claim_type == "reimbursement" and rec.groups_failed == 0  # type: ignore[attr-defined]
-    assert rec.prompt_versions["claim_extract_deadlines"] == "claim_extract_deadlines.v1"  # type: ignore[attr-defined]
+    assert rec.prompt_versions["claim_extract_deadlines"] == "claim_extract_deadlines.v2"  # type: ignore[attr-defined]
     everything = " ".join(f"{r.getMessage()} {sorted(vars(r).items())}" for r in caplog.records)
     secrets = [USER, DOC, "2044", policy.planted_contact or "!"]
     for t in policy.topics.values():
@@ -750,8 +750,9 @@ async def test_replies_are_bounded_so_a_looping_model_cannot_run_on():
     policy = claim_policy("standard", 0)
     _, model, _ = await run(policy, ClaimType.cashless)
     caps = [c[2]["properties"]["candidates"]["maxItems"] for c in model.calls]  # type: ignore[index]
-    assert caps == [8, 20, 10]
-    assert model.timeouts == [150.0] * 3
+    assert caps == [6, 14, 8]
+    assert model.timeouts == [60.0] * 3
+    assert model.max_tokens == [6 * 60 + 120, 14 * 60 + 120, 8 * 60 + 120]  # sized from maxItems
 
 
 async def test_a_repeated_candidate_up_to_the_cap_still_gives_one_item():

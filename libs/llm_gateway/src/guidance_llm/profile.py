@@ -12,17 +12,26 @@ class TaskConfig(BaseModel):
     model: str
     timeout_s: float = 120.0
     think: bool = False
+    # Generation controls; all optional and omitted from the request when None.
+    num_predict: int | None = None
+    num_ctx: int | None = None
+    keep_alive: str | None = None
+    seed: int = 0
 
 
 class EmbedConfig(BaseModel):
     model: str
     timeout_s: float = 60.0
+    keep_alive: str | None = None
 
 
 class Profile(BaseModel):
     name: str
     tasks: dict[Task, TaskConfig]
     embed: EmbedConfig
+    # One GPU: calls run one at a time; more than queue_cap waiting calls fail fast.
+    max_concurrency: int = 1
+    queue_cap: int = 4
 
 
 def find_config(start: Path | None = None) -> Path:
@@ -44,7 +53,13 @@ def load_profile(name: str, path: Path | None = None) -> Profile:
     raw = (data.get("profiles") or {}).get(name)
     if raw is None:
         raise GatewayError(f"unknown model profile: {name}", code="gateway_config")
-    profile = Profile(name=name, tasks=raw["tasks"], embed=raw["embed"])
+    profile = Profile(
+        name=name,
+        tasks=raw["tasks"],
+        embed=raw["embed"],
+        max_concurrency=raw.get("max_concurrency", 1),
+        queue_cap=raw.get("queue_cap", 4),
+    )
     missing = [t.value for t in Task if t not in profile.tasks]
     if missing:
         raise GatewayError(f"profile {name} lacks tasks: {missing}", code="gateway_config")

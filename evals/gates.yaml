@@ -77,3 +77,13 @@ scans: # Slice 6 scanned documents, evals/src/guidance_evals/scans_eval.py (real
   scan_hostile_unterminated_count: { max: 0 } # hostile inputs or engines that hang, leave a process or directory, or stop the worker
   # reported only, no gate: raw field accuracy and null rate, wrong readings (and those with confidence >= 90),
   # share of user corrections needed, character and word error rate per variant, seconds per page
+speed: # Slice 7, evals/src/guidance_evals/speed.py; evaluated by live `--compare` on a saved coverage or claims report (docs/SLICE-7-RESULTS.md)
+  speed_coverage_seconds_p50: { max: 30 } # coverage live run, p50 seconds per question (before 31.18, after 6.46)
+  speed_coverage_seconds_max: { max: 45 } # worst question (before 36.83, after 24.6)
+  speed_claims_seconds_p50: { max: 30 } # claims live run (18 cases), p50 per case (before 22.96, after 24.04)
+  speed_claims_seconds_max: { max: 60 } # worst case (before 37.78, after 30.78; Slice 5 run 1 hung for 633)
+  speed_prompt_truncated_count: { max: 0 } # calls whose prompt filled num_ctx
+  speed_output_truncated_count: { max: 0 } # calls cut off by num_predict
+  speed_over_budget_count: { max: 0 } # GatewayTimeout, or wall time above the task's timeout_s in config/models.yaml
+  speed_load_ms_total: { max: 30000 } # all model loads in one run: a cold start (10 to 15 s) plus one swap; before 968241 (coverage). Reloading per call fails
+  # reported only: speed_no_quality_regression is the existing --compare check; queue, cache and progress gates live in their own packages' tests

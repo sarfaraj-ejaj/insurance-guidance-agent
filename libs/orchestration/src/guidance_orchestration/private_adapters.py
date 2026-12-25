@@ -13,6 +13,7 @@ from guidance_domain import FieldAction, FieldState, PageQuality, Passage
 from guidance_llm import ModelGateway
 from guidance_retrieval import Hit, fuse
 
+from guidance_orchestration.cache import EmbeddingCache
 from guidance_orchestration.private_passages import row_to_passage
 
 CANDIDATES = 20
@@ -21,28 +22,79 @@ CANDIDATES = 20
 class PgPrivateRetriever:
     """Hybrid (full text + vector, rank fusion) search over ONE user's private passages."""
 
-    def __init__(self, store: PgPrivatePassageStore, gateway: ModelGateway) -> None:
+    def __init__(
+        self,
+        store: PgPrivatePassageStore,
+        gateway: ModelGateway,
+        embedding_cache: EmbeddingCache | None = None,
+    ) -> None:
         self._store = store
         self._gateway = gateway
+        self._cache = embedding_cache  # query text -> vector; process memory only (D8)
 
     async def search(
         self, user_id: str, query: str, *, document_ids: Sequence[str] | None = None, k: int = 5
     ) -> list[Passage]:
         if k <= 0:
             return []
-        text_rows = await self._store.fulltext(user_id, query, CANDIDATES)
+        return (await self._search(user_id, [query], document_ids, k))[0]
+
+    async def search_many(
+        self,
+        user_id: str,
+        queries: Sequence[str],
+        *,
+        document_ids: Sequence[str] | None = None,
+        k: int = 5,
+    ) -> list[list[Passage]]:
+        """``search`` for each query, with ONE embedding call for all of them (in query order)."""
+        if k <= 0:
+            return [[] for _ in queries]
+        return await self._search(user_id, list(queries), document_ids, k)
+
+    async def _embed(self, queries: list[str]) -> list[list[float] | None]:
+        """One vector per query (None when embedding is down), asking the model only for misses."""
+        out: list[list[float] | None] = [
+            self._cache.get(q) if self._cache is not None else None for q in queries
+        ]
+        missing = [i for i, v in enumerate(out) if v is None]
+        if not missing:
+            return out
         try:
-            embedding = (await self._gateway.embed([query]))[0]
-            vec_rows = await self._store.vector(user_id, embedding, CANDIDATES)
+            fresh = await self._gateway.embed([queries[i] for i in missing])
         except Exception:  # embedding down: full text only, like the public retriever
-            vec_rows = []
+            return out
+        if len(fresh) != len(missing):
+            return out
+        for i, vec in zip(missing, fresh, strict=True):
+            out[i] = vec
+            if self._cache is not None:
+                self._cache.put(queries[i], vec)
+        return out
+
+    async def _search(
+        self, user_id: str, queries: list[str], document_ids: Sequence[str] | None, k: int
+    ) -> list[list[Passage]]:
+        embeddings = await self._embed(queries)
         allowed = None if document_ids is None else set(document_ids)
 
         def hits(rows: list[dict[str, Any]]) -> list[Hit]:
             out = [Hit(row_to_passage(r), float(r.get("score") or 0.0)) for r in rows]
             return [h for h in out if allowed is None or h.passage.source_id in allowed]
 
-        return fuse([hits(text_rows), hits(vec_rows)])[:k]
+        results: list[list[Passage]] = []
+        for query, embedding in zip(queries, embeddings, strict=True):
+            text_rows = await self._store.fulltext(user_id, query, CANDIDATES)
+            try:
+                vec_rows = (
+                    []
+                    if embedding is None
+                    else await self._store.vector(user_id, embedding, CANDIDATES)
+                )
+            except Exception:  # vector search down: full text only
+                vec_rows = []
+            results.append(fuse([hits(text_rows), hits(vec_rows)])[:k])
+        return results
 
 
 class PgFieldsProvider:

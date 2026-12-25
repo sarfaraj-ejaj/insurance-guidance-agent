@@ -24,10 +24,9 @@ from .test_claims import FULL
 from .test_private_chat import (
     COVER_Q,
     DOC,
-    GENERAL,
+    MERGED,
     NO_OPP,
     Q1,
-    REWRITE,
     WAIT_FINDINGS,
     WAIT_PASSAGE,
     FakeFields,
@@ -116,7 +115,7 @@ async def test_provider_reports_unreadable_pages() -> None:
 
 async def test_scanned_answer_is_labelled_and_uses_no_model_wording() -> None:
     gw = FakeGateway(
-        [GENERAL, REWRITE, analysis("appears_covered", ("p1", Q1, "covers")), NO_OPP]
+        [MERGED, analysis("appears_covered", ("p1", Q1, "covers")), NO_OPP]
     )  # no COMPOSE call for scanned findings
     r, _ = await ask(gw, [scan(mk("p1", COVER_Q))])
     assert r.answer is not None and r.answer.outcome is Outcome.appears_covered
@@ -130,9 +129,7 @@ async def test_scanned_answer_is_labelled_and_uses_no_model_wording() -> None:
 
 
 async def test_text_layer_answer_has_no_notice() -> None:
-    gw = FakeGateway(
-        [GENERAL, REWRITE, analysis("appears_covered", ("p1", Q1, "covers")), NO_OPP, compose()]
-    )
+    gw = FakeGateway([MERGED, analysis("appears_covered", ("p1", Q1, "covers")), NO_OPP, compose()])
     r, _ = await ask(gw, [mk("p1", COVER_Q)])
     assert r.answer is not None and r.notices == []
     assert SCAN_NOTICE not in r.answer.disclaimer
@@ -142,7 +139,7 @@ USER_START = [{"name": "policy_start_date", "value": "01/12/2026", "from_user": 
 
 
 async def test_no_calculation_from_a_scanned_waiting_clause() -> None:
-    gw = FakeGateway([GENERAL, REWRITE, analysis("appears_covered", *WAIT_FINDINGS)])
+    gw = FakeGateway([MERGED, analysis("appears_covered", *WAIT_FINDINGS)])
     r, _ = await ask(gw, [scan(mk("p1", WAIT_PASSAGE))], WAIT_Q_TEXT, USER_START)
     assert r.answer is not None and r.calculation_count == 0
     assert r.answer.outcome is Outcome.cannot_determine
@@ -155,8 +152,7 @@ async def test_challenge_hit_from_a_scan_is_labelled() -> None:
     cover = "Maternity expenses are covered up to Rs. 40,000 per policy year."
     gw = FakeGateway(
         [
-            GENERAL,
-            REWRITE,
+            MERGED,
             analysis("appears_not_covered", ("p2", excl, "excludes")),
             {"found": True, "passage_id": "p1", "quote": cover},
         ]
@@ -170,7 +166,7 @@ async def test_challenge_hit_from_a_scan_is_labelled() -> None:
 
 
 async def test_poor_scan_alone_supports_no_outcome() -> None:
-    gw = FakeGateway([GENERAL, REWRITE, analysis("appears_covered", ("p1", Q1, "covers"))])
+    gw = FakeGateway([MERGED, analysis("appears_covered", ("p1", Q1, "covers"))])
     r, _ = await ask(gw, [scan(mk("p1", COVER_Q), "poor")])
     assert r.answer is not None and r.answer.outcome is Outcome.cannot_determine
     assert "hard to read" in r.answer.missing[0]
@@ -178,7 +174,7 @@ async def test_poor_scan_alone_supports_no_outcome() -> None:
 
 async def test_unconfirmed_start_date_asks_for_confirmation() -> None:
     pending = [{"name": "policy_start_date", "value": None, "needs_confirmation": True}]
-    gw = FakeGateway([GENERAL, REWRITE, analysis("appears_covered", *WAIT_FINDINGS), compose()])
+    gw = FakeGateway([MERGED, analysis("appears_covered", *WAIT_FINDINGS), compose()])
     r, _ = await ask(gw, [mk("p1", WAIT_PASSAGE)], WAIT_Q_TEXT, pending)
     assert r.answer is not None and r.calculation_count == 0
     assert r.answer.outcome is Outcome.cannot_determine
@@ -193,7 +189,7 @@ async def test_another_documents_date_does_not_stand_in_for_an_unconfirmed_one()
             return [{"name": "policy_start_date", "value": "01/12/2020"}]
 
     other = mk("p2", "Knee surgery notes.").model_copy(update={"source_id": "zzz"})
-    gw = FakeGateway([GENERAL, REWRITE, analysis("appears_covered", *WAIT_FINDINGS), compose()])
+    gw = FakeGateway([MERGED, analysis("appears_covered", *WAIT_FINDINGS), compose()])
     from guidance_orchestration.private_chat import answer_private_question
 
     deps = PrivateDeps(gw, FakeRetriever([mk("p1", WAIT_PASSAGE), other]), PerDoc())
@@ -203,9 +199,7 @@ async def test_another_documents_date_does_not_stand_in_for_an_unconfirmed_one()
 
 
 async def test_confirmed_start_date_is_used_and_said_to_be_the_users() -> None:
-    gw = FakeGateway(
-        [GENERAL, REWRITE, analysis("cannot_determine", *WAIT_FINDINGS), NO_OPP, compose()]
-    )
+    gw = FakeGateway([MERGED, analysis("cannot_determine", *WAIT_FINDINGS), NO_OPP, compose()])
     r, _ = await ask(gw, [mk("p1", WAIT_PASSAGE)], WAIT_Q_TEXT, USER_START)
     assert r.answer is not None and r.calculation_count == 1
     calc = [c for c in r.answer.claims if c.basis is Basis.calculated][0]
@@ -221,9 +215,7 @@ class UnreadableFields(FakeFields):
 async def test_unreadable_pages_are_announced(passages: list[Passage]) -> None:
     from guidance_orchestration.private_chat import answer_private_question
 
-    gw = FakeGateway(
-        [GENERAL, REWRITE, analysis("appears_covered", ("p1", Q1, "covers")), NO_OPP, compose()]
-    )
+    gw = FakeGateway([MERGED, analysis("appears_covered", ("p1", Q1, "covers")), NO_OPP, compose()])
     deps = PrivateDeps(gw, FakeRetriever(passages), UnreadableFields())
     r = await answer_private_question(
         user_id="u", question="Is my knee surgery covered?", deps=deps, document_ids=[DOC]

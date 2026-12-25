@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 import pytest
 from authsupport import AuthRig, fake_phone
-from claimsupport import rows, wire_claims
+from claimsupport import create_and_wait, rows, wire_claims
 from dbsupport import Stack
 from guidance_core.logging import JsonFormatter
 from guidance_evals import scans_eval as se
@@ -168,8 +168,7 @@ async def test_scanned_documents_end_to_end(
             "discharge_date": discharge.isoformat(),
         }
         mark = len(caplog.records)
-        made = await c.post("/v1/private/claims", json=body, headers=a.h)
-        assert made.status_code == 201, made.text
+        made = await create_and_wait(c, body, a.h)
         case = made.json()
         tally(case, pdf, doc_pdf)
         assert SCAN_NOTICE in case["notices"]
@@ -179,10 +178,7 @@ async def test_scanned_documents_end_to_end(
         assert window["found"] and window["due_date"] is None  # D6: no date from a scanned clause
         assert window["citation"]["read_by"] == "ocr"
         wire_claims(rig, stack, ScriptedClaimGateway(se.source_policy(jpg)))
-        made_jpg = await c.post(
-            "/v1/private/claims", json={**body, "policy_document_id": doc_jpg}, headers=a.h
-        )
-        assert made_jpg.status_code == 201, made_jpg.text
+        made_jpg = await create_and_wait(c, {**body, "policy_document_id": doc_jpg}, a.h)
         tally(made_jpg.json(), jpg, doc_jpg)
         id_windows.append((mark, len(caplog.records)))
 

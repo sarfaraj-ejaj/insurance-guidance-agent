@@ -550,6 +550,7 @@ class ScriptedCoverageGateway:
         *,
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
+        max_tokens: int | None = None,
     ) -> Completion:
         self.calls.append(task)
         self.prompts.extend(m.content for m in messages)

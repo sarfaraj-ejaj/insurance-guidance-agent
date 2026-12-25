@@ -564,6 +564,7 @@ class ScriptedClaimGateway:
         *,
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
+        max_tokens: int | None = None,
     ) -> Completion:
         self.calls += 1
         if self.mode == "down":

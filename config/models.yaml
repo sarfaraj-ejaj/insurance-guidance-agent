@@ -1,12 +1,17 @@
 # Model profiles. Local Ollama only for now (no hosted providers).
-# Timeouts are generous because a cold model load on the 8 GB GPU can take ~100 s.
+# timeout_s is a per-call ceiling; a caller may pass a smaller total deadline (queue wait included).
+# num_predict / num_ctx / keep_alive / seed are applied by libs/llm_gateway (Slice 7, D2).
+# num_ctx is an estimate until measured; the gateway flags truncated prompts (Completion.truncated).
 profiles:
   local:
+    max_concurrency: 1   # one GPU: one model call at a time per process
+    # One num_ctx for every task on the same model: Ollama reloads a model (10 to 25 s) whenever num_ctx changes.
+    queue_cap: 4         # more than this many waiting calls fail fast with 503 gateway_busy
     tasks:
-      classify: {model: "qwen3.5:4b", timeout_s: 150, think: false}
-      rewrite: {model: "qwen3.5:4b", timeout_s: 150, think: false}
-      extract: {model: "llama3.1:8b", timeout_s: 240}
-      analyse: {model: "llama3.1:8b", timeout_s: 300}
-      compose: {model: "llama3.1:8b", timeout_s: 300}
-      verify: {model: "llama3.1:8b", timeout_s: 240}
-    embed: {model: "bge-m3", timeout_s: 120}
+      classify: {model: "llama3.1:8b", timeout_s: 150, num_predict: 120, num_ctx: 8192, keep_alive: "30m", seed: 0}
+      rewrite: {model: "llama3.1:8b", timeout_s: 150, num_predict: 120, num_ctx: 8192, keep_alive: "30m", seed: 0}
+      extract: {model: "llama3.1:8b", timeout_s: 240, num_predict: 500, num_ctx: 8192, keep_alive: "30m", seed: 0}
+      analyse: {model: "llama3.1:8b", timeout_s: 300, num_predict: 700, num_ctx: 8192, keep_alive: "30m", seed: 0}
+      compose: {model: "llama3.1:8b", timeout_s: 300, num_predict: 500, num_ctx: 8192, keep_alive: "30m", seed: 0}
+      verify: {model: "llama3.1:8b", timeout_s: 240, num_predict: 200, num_ctx: 8192, keep_alive: "30m", seed: 0}
+    embed: {model: "bge-m3", timeout_s: 120, keep_alive: "30m"}

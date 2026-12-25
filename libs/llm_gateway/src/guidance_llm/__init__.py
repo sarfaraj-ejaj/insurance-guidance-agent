@@ -1,6 +1,6 @@
 from guidance_core.settings import get_settings
 
-from guidance_llm.errors import GatewayError, GatewayTimeout
+from guidance_llm.errors import GatewayBusy, GatewayError, GatewayTimeout
 from guidance_llm.fake import FakeGateway, RecordedCall
 from guidance_llm.ollama import OllamaGateway
 from guidance_llm.profile import Profile, load_profile
@@ -16,6 +16,7 @@ def create_gateway() -> OllamaGateway:
 __all__ = [
     "Completion",
     "FakeGateway",
+    "GatewayBusy",
     "GatewayError",
     "GatewayTimeout",
     "Message",

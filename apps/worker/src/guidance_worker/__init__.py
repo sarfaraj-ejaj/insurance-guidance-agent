@@ -2,10 +2,22 @@
 
 from guidance_worker.loop import (
     Deps,
+    GpuBusyProbe,
+    NeverBusy,
     build_deps,
     process_job,
     run_forever,
     run_once,
+    wait_while_busy,
 )
 
-__all__ = ["Deps", "build_deps", "process_job", "run_forever", "run_once"]
+__all__ = [
+    "Deps",
+    "GpuBusyProbe",
+    "NeverBusy",
+    "build_deps",
+    "process_job",
+    "run_forever",
+    "run_once",
+    "wait_while_busy",
+]

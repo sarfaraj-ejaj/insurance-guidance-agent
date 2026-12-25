@@ -19,6 +19,7 @@ from authsupport import PDF, AuthRig, Login, fake_phone
 from claimsupport import (
     claim_row_count,
     claim_snapshot,
+    create_and_wait,
     measure_claim_privilege,
     record_metric,
     rls_leaks,
@@ -123,8 +124,7 @@ async def test_claim_flow_isolation_erasure_and_logs(
             "discharge_date": discharge.isoformat(),
         }
         mark = len(caplog.records)
-        made = await c.post("/v1/private/claims", json=body, headers=a.h)
-        assert made.status_code == 201, made.text
+        made = await create_and_wait(c, body, a.h)
         case = made.json()
         url = f"/v1/private/claims/{case['id']}"
         items = by_code(case)
@@ -250,12 +250,7 @@ async def test_claim_flow_isolation_erasure_and_logs(
         )
         if r.status_code != 404:
             cross_user_leaks.append(f"supporting:{r.status_code}")
-        r = await c.post(
-            "/v1/private/claims",
-            json={"claim_type": "cashless", "policy_document_id": doc_b},
-            headers=b.h,
-        )
-        assert r.status_code == 201, r.text
+        r = await create_and_wait(c, {"claim_type": "cashless", "policy_document_id": doc_b}, b.h)
         url_b = f"/v1/private/claims/{r.json()['id']}"
         if claim_snapshot(owner_url, a.user_id) != before:
             cross_user_leaks.append("rows_changed")
@@ -275,10 +270,8 @@ async def test_claim_flow_isolation_erasure_and_logs(
         # --- 7. upload again, create, delete the account ----------------------------------------
         wire_claims(rig, stack, model)
         doc2 = await upload(c, stack, a, policy)
-        r = await c.post(
-            "/v1/private/claims", json={**body, "policy_document_id": doc2}, headers=a.h
-        )
-        assert r.status_code == 201 and claim_row_count(owner_url, a.user_id) > 0, r.text
+        r = await create_and_wait(c, {**body, "policy_document_id": doc2}, a.h)
+        assert claim_row_count(owner_url, a.user_id) > 0, r.text
         rig.clock.advance(seconds=61)
         fresh_login = await rig.login(c, PHONE_A)
         gone = await c.delete("/v1/auth/account", headers=fresh_login.h)

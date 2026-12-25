@@ -34,7 +34,14 @@ class ClaimStoreLike(Protocol):
         items: Sequence[Mapping[str, Any]],
         *,
         max_open: int | None = None,
+        status: str = "ready",
     ) -> Row: ...
+
+    async def set_progress(
+        self, user_id: str, case_id: str, done: int, total: int
+    ) -> Row | None: ...
+
+    async def set_status(self, user_id: str, case_id: str, status: str) -> Row | None: ...
 
     async def get_case(self, user_id: str, case_id: str) -> Row | None: ...
 
@@ -79,7 +86,25 @@ class DocumentsLike(Protocol):
     async def get_pages(self, user_id: str, doc_id: str) -> Rows: ...
 
 
-GenerateFn = Callable[[str, ClaimType, list[str], ClaimDates], Awaitable["ClaimPlanResult"]]
+ProgressFn = Callable[[int, int], None]
+
+
+class GenerateFn(Protocol):
+    """Run the flow. ``on_progress(done, total)`` gets two counts only; ``document_hashes`` maps
+    a document id to its sha256 so the flow may reuse candidates for unchanged documents."""
+
+    def __call__(
+        self,
+        user_id: str,
+        claim_type: ClaimType,
+        document_ids: list[str],
+        dates: ClaimDates,
+        *,
+        on_progress: ProgressFn | None = None,
+        document_hashes: Mapping[str, str] | None = None,
+    ) -> Awaitable["ClaimPlanResult"]: ...
+
+
 ItemRowsFn = Callable[..., list[dict[str, Any]]]
 CaseRowFn = Callable[..., dict[str, Any]]
 ItemFromRowFn = Callable[[Mapping[str, Any]], ChecklistItem]
@@ -121,6 +146,8 @@ class ClaimRuntime:
     # One model at a time on this hardware (D4). Created per runtime, so it binds to the loop
     # that first contends for it and tests with their own runtime never share one.
     gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1))
+    # Background generations, held so they are not garbage collected before they finish.
+    tasks: set["asyncio.Task[None]"] = field(default_factory=set)
 
 
 def build_runtime() -> ClaimRuntime:
@@ -128,6 +155,8 @@ def build_runtime() -> ClaimRuntime:
     from guidance_db import PgClaimStore, PgDocumentStore, PgPrivatePassageStore
     from guidance_db.session import get_engine
     from guidance_llm import create_gateway
+    from guidance_orchestration.budget import CLAIM_BUDGET_S
+    from guidance_orchestration.cache import process_candidate_cache, process_embedding_cache
     from guidance_orchestration.claim_adapters import build_knowledge_retriever
     from guidance_orchestration.claims import ClaimDeps, generate_claim_plan
     from guidance_orchestration.private_adapters import PgPrivateRetriever
@@ -136,13 +165,23 @@ def build_runtime() -> ClaimRuntime:
     gateway = create_gateway()
     deps = ClaimDeps(
         gateway=gateway,
-        retriever=PgPrivateRetriever(PgPrivatePassageStore(engine), gateway),
+        retriever=PgPrivateRetriever(
+            PgPrivatePassageStore(engine), gateway, embedding_cache=process_embedding_cache()
+        ),
         knowledge=build_knowledge_retriever(),
         clock=lambda: datetime.now(UTC),
+        budget_s=CLAIM_BUDGET_S,
+        cache=process_candidate_cache(),
     )
 
     async def generate(
-        user_id: str, claim_type: ClaimType, document_ids: list[str], dates: ClaimDates
+        user_id: str,
+        claim_type: ClaimType,
+        document_ids: list[str],
+        dates: ClaimDates,
+        *,
+        on_progress: ProgressFn | None = None,
+        document_hashes: Mapping[str, str] | None = None,
     ) -> "ClaimPlanResult":
         return await generate_claim_plan(
             user_id=user_id,
@@ -150,6 +189,8 @@ def build_runtime() -> ClaimRuntime:
             document_ids=document_ids,
             dates=dates,
             deps=deps,
+            document_hashes=document_hashes,
+            on_progress=on_progress,
         )
 
     return ClaimRuntime(PgClaimStore(engine), PgDocumentStore(engine), generate)

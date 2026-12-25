@@ -24,8 +24,8 @@ pytestmark = pytest.mark.db
 QUOTE = "Hospitalisation expenses are payable up to the sum insured"
 CLAUSE = QUOTE + " of Rs. 5,00,000 for inpatient treatment, including knee surgery."
 QUESTION = "Hospitalisation expenses for knee surgery, are they covered?"
-GENERAL = {"intent": "general_question", "clarifying_questions": []}
-REWRITE = {"query": "hospitalisation expenses knee surgery"}
+# One merged classify+rewrite call (Slice 7 O2).
+MERGED = {"intent": "general_question", "query": "hospitalisation expenses knee surgery"}
 COMPOSE = {
     "claims": [{"finding": 0, "text": "The policy text you uploaded appears to cover this."}],
     "next_steps": ["Ask your insurer."],
@@ -63,7 +63,7 @@ async def test_user_b_never_sees_user_a_policy(migrated_db: tuple[str, str]) -> 
     _, app_url = migrated_db
     engine = make_engine(app_url)
     docs, passages = PgDocumentStore(engine), PgPrivatePassageStore(engine)
-    gw = WideGateway([GENERAL, REWRITE, _analysis(), COMPOSE, GENERAL, REWRITE])
+    gw = WideGateway([MERGED, _analysis(), COMPOSE, MERGED])
     doc = await docs.create(
         "user-a",
         {

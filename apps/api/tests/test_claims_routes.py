@@ -1,10 +1,11 @@
 """Claim routes with an in-memory store and a fake generator (no database, no model)."""
 
 import asyncio
+import logging
 import subprocess
 import sys
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -17,7 +18,15 @@ from guidance_api.claims import get_claim_runtime
 from guidance_api.private_app import create_private_app
 from guidance_auth import InMemoryOtpSender
 from guidance_db import ClaimLimitExceeded
-from guidance_domain import Basis, ChecklistItem, Citation, ClaimType, ItemCategory, SourceType
+from guidance_domain import (
+    Basis,
+    ChecklistItem,
+    Citation,
+    ClaimStatus,
+    ClaimType,
+    ItemCategory,
+    SourceType,
+)
 from guidance_orchestration.claims import ClaimCounts, ClaimPlanResult
 from guidance_reasoning import ClaimDates, compute_due_date
 from guidance_reasoning.claim_deadlines import DeadlineRule
@@ -67,6 +76,8 @@ class FakeClaimStore:
         self.cases: dict[str, dict[str, Any]] = {}
         self.fail = False
         self.newer = 0
+        self.progress_log: list[tuple[int, int]] = []
+        self.status_log: list[str] = []
 
     def _own(self, user_id: str, case_id: str) -> dict[str, Any] | None:
         c = self.cases.get(case_id)
@@ -91,9 +102,27 @@ class FakeClaimStore:
         self._boom()
         return sum(1 for c in self.cases.values() if c["owner_user_id"] == user_id)
 
+    async def set_progress(
+        self, user_id: str, case_id: str, done: int, total: int
+    ) -> dict[str, Any] | None:
+        c = self._own(user_id, case_id)
+        if c is None:
+            return None
+        self.progress_log.append((done, total))
+        c["progress"] = {"done": done, "total": total}
+        return _copy(c)
+
+    async def set_status(self, user_id: str, case_id: str, status: str) -> dict[str, Any] | None:
+        c = self._own(user_id, case_id)
+        if c is None:
+            return None
+        self.status_log.append(status)
+        c["status"] = status
+        return _copy(c)
+
     async def create_case(
         self, user_id: str, case: Mapping[str, Any], items: Sequence[Mapping[str, Any]],
-        *, max_open: int | None = None,
+        *, max_open: int | None = None, status: str = "ready",
     ) -> dict[str, Any]:  # fmt: skip
         self._boom()
         if (
@@ -102,6 +131,8 @@ class FakeClaimStore:
         ):
             raise ClaimLimitExceeded
         row = {**case, "id": f"clm_{uuid.uuid4().hex}", "owner_user_id": user_id}
+        row["status"], row["progress"] = status, None
+        row.setdefault("generated_at", NOW)
         row["items"] = [
             {**it, "id": f"itm_{uuid.uuid4().hex}", "position": n, "done_at": None}
             for n, it in enumerate(items)
@@ -231,12 +262,16 @@ class Rig:
         self.active = 0
         self.max_active = 0
         self.delay = 0.0
+        self.steps: list[tuple[int, int]] = [(1, 2), (2, 2)]  # reported through on_progress
+        self.hold: asyncio.Event | None = None  # when set, generation waits for it
+        self.error: Exception | None = None  # raised by generate, after the progress steps
+        self.hashes: list[Mapping[str, str] | None] = []
         self.docs.add("user-a", "pol-a", n=2)
         self.docs.add("user-a", "sup-a", kind="schedule", n=3)
         self.docs.add("user-b", "pol-b")
         self.docs.add("user-a", "scan-a", status="needs_review", n=4)
         self.docs.add("user-a", "bill-a", kind="bill", n=5)
-        rt = ClaimRuntime(self.store, self.docs, self.generate)
+        rt = self.rt = ClaimRuntime(self.store, self.docs, self.generate)
         self.app = create_private_app(
             settings=make_settings(allow_stub_identity=True),
             auth_store=FakeAuthStore(),
@@ -246,15 +281,31 @@ class Rig:
         self.app.dependency_overrides[get_claim_runtime] = lambda: rt
 
     async def generate(
-        self, user_id: str, claim_type: ClaimType, document_ids: list[str], dates: ClaimDates
+        self,
+        user_id: str,
+        claim_type: ClaimType,
+        document_ids: list[str],
+        dates: ClaimDates,
+        *,
+        on_progress: Callable[[int, int], None] | None = None,
+        document_hashes: Mapping[str, str] | None = None,
     ) -> ClaimPlanResult:
         self.calls.append((user_id, claim_type, list(document_ids), dates))
+        self.hashes.append(document_hashes)
         if self.fail_generate:
             raise RuntimeError("model said hunter2")
         self.active += 1
         self.max_active = max(self.max_active, self.active)
         try:
+            for done, total in self.steps:
+                if on_progress is not None:
+                    on_progress(done, total)
+                await asyncio.sleep(0)
+            if self.hold is not None:
+                await self.hold.wait()
             await asyncio.sleep(self.delay)
+            if self.error is not None:
+                raise self.error
         finally:
             self.active -= 1
         return ClaimPlanResult(
@@ -267,6 +318,11 @@ class Rig:
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://t")
+
+    async def settle(self) -> None:
+        """Wait for every background generation to end."""
+        while self.rt.tasks:
+            await asyncio.gather(*list(self.rt.tasks))
 
 
 @pytest.fixture
@@ -281,9 +337,19 @@ BODY = {
 }
 
 
-async def create(rig: Rig, body: dict[str, Any] | None = None, h: dict[str, str] = H_A) -> Any:
+async def create_raw(rig: Rig, body: dict[str, Any] | None = None, h: dict[str, str] = H_A) -> Any:
+    """The POST itself: 202 with the case id, or an error."""
     async with rig.client() as c:
         return await c.post("/v1/private/claims", json=BODY if body is None else body, headers=h)
+
+
+async def create(rig: Rig, body: dict[str, Any] | None = None, h: dict[str, str] = H_A) -> Any:
+    """POST, wait for the background run, return the finished case (GET) or the POST's error."""
+    r = await create_raw(rig, body, h)
+    if r.status_code != 202:
+        return r
+    await rig.settle()
+    return await call(rig, "GET", f"/v1/private/claims/{r.json()['case_id']}", h)
 
 
 async def call(rig: Rig, method: str, url: str, h: dict[str, str] = H_A, **kw: Any) -> Any:
@@ -301,7 +367,7 @@ def shape(r: Any) -> tuple[Any, ...]:
 
 async def test_create_happy_path_renders_templates_and_quotes(rig: Rig) -> None:
     r = await create(rig)
-    assert r.status_code == 201
+    assert r.status_code == 200
     case = r.json()
     assert case["claim_type"] == "reimbursement" and case["policy_document_id"] == "pol-a"
     assert case["discharge_date"] == "2026-12-01" and case["admission_date"] is None
@@ -340,13 +406,13 @@ async def test_store_receives_evidence_columns_and_sha(rig: Rig) -> None:
 async def test_policy_defaults_to_newest_ready_policy(rig: Rig) -> None:
     rig.docs.add("user-a", "pol-new", n=9)
     r = await create(rig, {"claim_type": "cashless"})
-    assert r.status_code == 201 and r.json()["policy_document_id"] == "pol-new"
+    assert r.status_code == 200 and r.json()["policy_document_id"] == "pol-new"
     assert rig.calls[0][2] == ["pol-new"]
 
 
 async def test_supporting_documents_are_passed_and_deduplicated(rig: Rig) -> None:
     body = {**BODY, "supporting_document_ids": ["sup-a", "sup-a", "pol-a"]}
-    assert (await create(rig, body)).status_code == 201
+    assert (await create(rig, body)).status_code == 200
     assert rig.calls[0][2] == ["pol-a", "sup-a"]
 
 
@@ -381,12 +447,12 @@ async def test_foreign_and_missing_documents_are_the_same_404(rig: Rig) -> None:
 
 async def test_open_case_limit_is_409_and_generates_nothing(rig: Rig) -> None:
     for _ in range(claims.MAX_OPEN_CASES):
-        assert (await create(rig)).status_code == 201
+        assert (await create(rig)).status_code == 200
     calls = len(rig.calls)
     r = await create(rig)
     assert r.status_code == 409 and r.json()["type"].endswith("claim_limit")
     assert len(rig.calls) == calls  # refused before any model work
-    assert (await create(rig, h=H_B)).status_code in (201, 404, 409)
+    assert (await create(rig, h=H_B)).status_code in (200, 404, 409)
 
 
 async def test_store_limit_race_is_409(rig: Rig) -> None:
@@ -433,11 +499,186 @@ async def test_strict_request_validation(rig: Rig, body: dict[str, Any]) -> None
     assert "approved" not in r.text and "free text" not in r.text
 
 
-async def test_generation_failure_is_generic_503_and_stores_nothing(rig: Rig) -> None:
+async def test_generation_failure_ends_failed_with_a_fixed_message_and_no_items(
+    rig: Rig, caplog: pytest.LogCaptureFixture
+) -> None:
     rig.fail_generate = True
+    with caplog.at_level(logging.DEBUG):
+        r = await create(rig)
+    assert r.status_code == 200 and "hunter2" not in r.text
+    body = r.json()
+    assert body["status"] == "failed" and body["items"] == []
+    assert body["message"] == claims.FAILED_MESSAGE
+    assert rig.store.status_log == ["failed"]
+    logged = " ".join(f"{rec.getMessage()} {rec.__dict__}" for rec in caplog.records)
+    assert "hunter2" not in logged and "claim_generation_failed code=generation_failed" in logged
+
+
+# ---- 202 + status resource (Slice 7, D9) ---------------------------------------------------------
+
+
+async def test_post_is_202_with_only_the_case_id_and_generating(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    r = await create_raw(rig)
+    assert r.status_code == 202
+    assert r.json() == {"case_id": next(iter(rig.store.cases)), "status": "generating"}
+    rig.hold.set()
+    await rig.settle()
+
+
+async def test_status_goes_generating_then_ready_with_progress(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    r = await create_raw(rig)
+    url = f"/v1/private/claims/{r.json()['case_id']}"
+    for _ in range(5):  # let the background task reach the model call
+        await asyncio.sleep(0)
+    mid = (await call(rig, "GET", url)).json()
+    assert mid["status"] == "generating" and mid["items"] == []
+    assert (
+        mid["progress"] == {"done": 2, "total": 2} and mid["message"] == claims.GENERATING_MESSAGE
+    )
+    assert mid["disclaimer"] == DISCLAIMER
+    rig.hold.set()
+    await rig.settle()
+    done = (await call(rig, "GET", url)).json()
+    assert done["status"] == "ready" and len(done["items"]) == 4 and done["message"] is None
+    assert done["generator_version"] == "gen-test" and done["progress"] == {"done": 2, "total": 2}
+    assert rig.store.status_log == ["ready"] and rig.store.progress_log == [(1, 2), (2, 2)]
+
+
+async def test_progress_writes_never_go_backwards(rig: Rig) -> None:
+    rig.steps = [(1, 3), (3, 3), (2, 3)]
+    await create(rig)
+    assert [d for d, _ in rig.store.progress_log] == [1, 3]
+
+
+async def test_documents_hashes_reach_the_flow(rig: Rig) -> None:
+    await create(rig, {**BODY, "supporting_document_ids": ["sup-a"]})
+    assert rig.hashes == [{"pol-a": "ab" * 32, "sup-a": "ab" * 32}]
+
+
+async def test_failed_read_is_final_and_ready_is_never_written(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    r = await create_raw(rig)
+    case_id = r.json()["case_id"]
+    for _ in range(5):
+        await asyncio.sleep(0)
+    rig.store.cases[case_id]["status"] = "failed"  # the case went stale while the model ran
+    rig.hold.set()
+    await rig.settle()
+    stored = rig.store.cases[case_id]
+    assert stored["status"] == "failed" and stored["items"] == []
+    assert rig.store.status_log == []  # nothing written after the failed read
+
+
+async def test_case_deleted_while_generating_is_not_resurrected(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    r = await create_raw(rig)
+    case_id = r.json()["case_id"]
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert (await call(rig, "DELETE", f"/v1/private/claims/{case_id}")).status_code == 204
+    rig.hold.set()
+    await rig.settle()
+    assert rig.store.cases == {} and rig.store.status_log == []
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (RuntimeError("secret hunter2"), "generation_failed"),
+        (type("GatewayBusy", (Exception,), {"code": "gateway_busy"})("busy"), "gateway_busy"),
+        (
+            type("GatewayTimeout", (Exception,), {"code": "gateway_timeout"})("slow"),
+            "request_timeout",
+        ),
+        (TimeoutError("hunter2"), "request_timeout"),
+    ],
+)
+async def test_failure_codes_are_fixed_labels(
+    rig: Rig, caplog: pytest.LogCaptureFixture, error: Exception, code: str
+) -> None:
+    rig.error = error
+    with caplog.at_level(logging.DEBUG):
+        r = await create(rig)
+    assert r.json()["status"] == "failed" and "hunter2" not in r.text
+    logged = " ".join(f"{rec.getMessage()} {rec.__dict__}" for rec in caplog.records)
+    assert f"claim_generation_failed code={code}" in logged and "hunter2" not in logged
+
+
+async def test_storage_failure_while_marking_ready_leaves_a_fixed_failed_state(rig: Rig) -> None:
+    async def boom(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("password hunter2")
+
+    rig.store.replace_items = boom  # type: ignore[method-assign]
     r = await create(rig)
-    assert r.status_code == 503 and "hunter2" not in r.text and rig.store.cases == {}
-    assert r.json()["type"].endswith("service_unavailable")
+    assert r.json()["status"] == "failed" and "hunter2" not in r.text
+
+
+async def test_other_user_gets_the_same_404_for_a_generating_case(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    case_id = (await create_raw(rig)).json()["case_id"]
+    foreign = await call(rig, "GET", f"/v1/private/claims/{case_id}", h=H_B)
+    missing = await call(rig, "GET", "/v1/private/claims/clm_nope", h=H_B)
+    assert foreign.status_code == 404 and shape(foreign) == shape(missing)
+    rig.hold.set()
+    await rig.settle()
+
+
+async def test_list_shows_status(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    await create_raw(rig)
+    listed = (await call(rig, "GET", "/v1/private/claims")).json()
+    assert listed["cases"][0]["status"] == "generating"
+    rig.hold.set()
+    await rig.settle()
+    assert (await call(rig, "GET", "/v1/private/claims")).json()["cases"][0]["status"] == "ready"
+
+
+async def test_refresh_of_a_generating_case_is_409_and_of_a_failed_case_retries(rig: Rig) -> None:
+    rig.hold = asyncio.Event()
+    case_id = (await create_raw(rig)).json()["case_id"]
+    url = f"/v1/private/claims/{case_id}/refresh"
+    r = await call(rig, "POST", url)
+    assert r.status_code == 409 and r.json()["type"].endswith("claim_generating")
+    rig.hold.set()
+    await rig.settle()
+    rig.store.cases[case_id]["status"] = "failed"
+    again = await call(rig, "POST", url)
+    assert again.status_code == 200 and again.json()["status"] == "ready"
+
+
+async def test_busy_and_timeout_on_refresh_are_fixed_503_and_504(rig: Rig) -> None:
+    case_id = (await create(rig)).json()["id"]
+    url = f"/v1/private/claims/{case_id}/refresh"
+    rig.error = type("GatewayBusy", (Exception,), {"code": "gateway_busy"})("hunter2")
+    busy = await call(rig, "POST", url)
+    assert busy.status_code == 503 and busy.headers["retry-after"] == "5"
+    assert busy.json()["type"].endswith("gateway_busy") and "hunter2" not in busy.text
+    rig.error = TimeoutError("hunter2")
+    slow = await call(rig, "POST", url)
+    assert slow.status_code == 504 and slow.json()["type"].endswith("request_timeout")
+    assert "hunter2" not in slow.text
+
+
+def test_openapi_documents_the_202_and_the_status_fields() -> None:
+    app = create_private_app(
+        settings=make_settings(allow_stub_identity=True),
+        auth_store=FakeAuthStore(),
+        sender=InMemoryOtpSender(),
+    )
+    spec = app.openapi()
+    post = spec["paths"]["/v1/private/claims"]["post"]
+    assert "202" in post["responses"] and "201" not in post["responses"]
+    assert post["responses"]["202"]["content"]["application/json"]["example"] == {
+        "case_id": "clm_0123abcd",
+        "status": "generating",
+    }
+    case = spec["components"]["schemas"]["CaseOut"]
+    assert {"status", "progress"} <= set(case["properties"]) and case["examples"]
+    chat = spec["paths"]["/v1/private/chat"]["post"]
+    assert "text/event-stream" in chat["responses"]["200"]["content"]
+    assert {"503", "504"} <= set(chat["responses"])
 
 
 async def test_store_failure_is_generic_503(rig: Rig) -> None:
@@ -449,7 +690,7 @@ async def test_store_failure_is_generic_503(rig: Rig) -> None:
 async def test_two_simultaneous_creates_serialise_on_the_gate(rig: Rig) -> None:
     rig.delay = 0.05
     first, second = await asyncio.gather(create(rig), create(rig))
-    assert first.status_code == second.status_code == 201
+    assert first.status_code == second.status_code == 200
     assert rig.max_active == 1 and len(rig.calls) == 2
 
 
@@ -673,7 +914,10 @@ def test_no_response_or_request_field_can_express_an_outcome() -> None:
               claims.CitationOut, claims.CreateClaimRequest, claims.DatesRequest,
               claims.ItemStateRequest)  # fmt: skip
     names = set().union(*(_field_names(m) for m in models))
-    assert names and not [n for n in names if any(w in n for w in (*BAD_WORDS, "status"))]
+    # "status" is the generation state only: its values are fixed and cannot express an outcome.
+    assert names and not [n for n in names if any(w in n for w in (*BAD_WORDS, "state_of"))]
+    assert not [v for v in ClaimStatus if any(w in v.value for w in BAD_WORDS)]
+    assert {v.value for v in ClaimStatus} == {"generating", "ready", "failed"}
 
 
 async def test_every_user_visible_template_string_is_free_of_outcome_words(rig: Rig) -> None:
@@ -756,7 +1000,7 @@ async def test_cross_document_conflict_satisfies_the_item_checks(rig: Rig) -> No
     rig.extra_items = [conflict_item()]
     body = {**BODY, "supporting_document_ids": ["sup-a"]}
     r = await create(rig, body)
-    assert r.status_code == 201, r.text
+    assert r.status_code == 200, r.text
     stored = next(iter(rig.store.cases.values()))["items"][-1]
     assert stored["item_code"] == "intimation_emergency" and stored["conflict"] is True
     assert stored["document_id"] == "pol-a" and stored["document_sha256"] == "ab" * 32

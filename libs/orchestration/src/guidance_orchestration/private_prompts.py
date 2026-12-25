@@ -12,7 +12,7 @@ from guidance_orchestration.prompts import PROMPT_DIR_ENV, Prompt
 
 PRIVATE_PROMPT_SET = "private_chat"
 PRIVATE_VERSIONS: dict[str, str] = {
-    "analyse": "v2",
+    "analyse": "v3",
     "compose_private": "v1",
     "challenge": "v1",
     "relevance": "v1",

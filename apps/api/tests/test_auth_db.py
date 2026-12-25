@@ -37,8 +37,8 @@ pytestmark = pytest.mark.db
 QUOTE = "Hospitalisation expenses are payable up to the sum insured"
 CLAUSE = QUOTE + " of Rs. 5,00,000 for inpatient treatment, including knee surgery."
 QUESTION = "Hospitalisation expenses for knee surgery, are they covered?"
-GENERAL = {"intent": "general_question", "clarifying_questions": []}
-REWRITE = {"query": "hospitalisation expenses knee surgery"}
+# One merged classify+rewrite call (Slice 7 O2).
+MERGED = {"intent": "general_question", "query": "hospitalisation expenses knee surgery"}
 ANALYSIS = {
     "outcome": "appears_covered",
     "findings": [{"passage_id": "p1", "page": 3, "quote": QUOTE, "effect": "covers", "note": "n"}],
@@ -130,7 +130,7 @@ async def test_real_login_upload_chat_isolation_and_logout(
     migrated_db: str, tmp_path: Path
 ) -> None:
     rig = Rig(migrated_db, tmp_path)
-    gw = WideGateway([GENERAL, REWRITE, ANALYSIS, COMPOSE, GENERAL, REWRITE])
+    gw = WideGateway([MERGED, ANALYSIS, COMPOSE, MERGED])
     try:
         async with rig.client() as c:
             a, b = await rig.login(c, PHONE_A), await rig.login(c, PHONE_B)

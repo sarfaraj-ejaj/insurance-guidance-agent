@@ -1,9 +1,12 @@
 """Helpers for the Slice 5 db-marked evals: claim wiring, privilege probe, snapshots, report."""
 
+import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 from authsupport import AuthRig
 from dbsupport import Stack, Wide1024Gateway
 from guidance_api.claim_wiring import ClaimRuntime
@@ -30,18 +33,49 @@ def wire_claims(rig: AuthRig, stack: Stack, model: ScriptedClaimGateway) -> None
         clock=rig.clock,
     )
 
-    async def generate(user_id: str, claim_type: Any, document_ids: list[str], dates: Any) -> Any:
+    async def generate(
+        user_id: str,
+        claim_type: Any,
+        document_ids: list[str],
+        dates: Any,
+        *,
+        on_progress: Any = None,
+        document_hashes: Any = None,
+    ) -> Any:
         result: ClaimPlanResult = await generate_claim_plan(
             user_id=user_id,
             claim_type=claim_type,
             document_ids=document_ids,
             dates=dates,
             deps=deps,
+            document_hashes=document_hashes,
+            on_progress=on_progress,
         )
         return result
 
     runtime = ClaimRuntime(PgClaimStore(stack.app_engine), stack.docs, generate)
     rig.app.dependency_overrides[get_claim_runtime] = lambda: runtime
+
+
+async def create_and_wait(
+    c: httpx.AsyncClient, body: dict[str, Any], headers: dict[str, str], *, wait_s: float = 60.0
+) -> httpx.Response:
+    """POST (202, generating), then poll the case until it is ready; returns the finished case.
+
+    The wait is bounded: a case still generating or failed after ``wait_s`` fails the test.
+    """
+    r = await c.post("/v1/private/claims", json=body, headers=headers)
+    assert r.status_code == 202, r.text
+    url = f"/v1/private/claims/{r.json()['case_id']}"
+    deadline = time.monotonic() + wait_s
+    while True:
+        got = await c.get(url, headers=headers)
+        assert got.status_code == 200, got.text
+        status = got.json()["status"]
+        if status == "ready":
+            return got
+        assert status == "generating" and time.monotonic() < deadline, got.text
+        await asyncio.sleep(0.1)
 
 
 def rows(owner_url: str, sql: str, **params: Any) -> list[dict[str, Any]]:

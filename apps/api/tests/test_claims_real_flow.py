@@ -1,8 +1,9 @@
 """The routes driving the REAL ``generate_claim_plan`` with a scripted model and an in-memory
 retriever over a fake policy (fake data only). Pattern copied from the orchestration tests."""
 
+import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -116,7 +117,13 @@ class Rig:
         self.store = FakeClaimStore()
 
         async def generate(
-            user_id: str, claim_type: ClaimType, document_ids: list[str], dates: ClaimDates
+            user_id: str,
+            claim_type: ClaimType,
+            document_ids: list[str],
+            dates: ClaimDates,
+            *,
+            on_progress: Callable[[int, int], None] | None = None,
+            document_hashes: Mapping[str, str] | None = None,
         ) -> ClaimPlanResult:
             return await generate_claim_plan(
                 user_id=user_id,
@@ -124,6 +131,8 @@ class Rig:
                 document_ids=document_ids,
                 dates=dates,
                 deps=deps,
+                on_progress=on_progress,
+                document_hashes=document_hashes,
             )
 
         rt = ClaimRuntime(self.store, self.docs, generate)
@@ -133,10 +142,24 @@ class Rig:
             sender=InMemoryOtpSender(),
             clock=lambda: today,
         )
+        self.rt = rt
         self.app.dependency_overrides[get_claim_runtime] = lambda: rt
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://t")
+
+
+async def create_and_wait(
+    rig: Rig, c: httpx.AsyncClient, body: dict[str, Any], h: dict[str, str]
+) -> httpx.Response:
+    """POST (202), wait for the background run, return the finished case."""
+    r = await c.post("/v1/private/claims", json=body, headers=h)
+    assert r.status_code == 202, r.text
+    while rig.rt.tasks:
+        await asyncio.gather(*list(rig.rt.tasks))
+    got = await c.get(f"/v1/private/claims/{r.json()['case_id']}", headers=h)
+    assert got.status_code == 200 and got.json()["status"] == "ready", got.text
+    return got
 
 
 async def test_routes_drive_the_real_flow_end_to_end() -> None:
@@ -153,8 +176,8 @@ async def test_routes_drive_the_real_flow_end_to_end() -> None:
         "discharge_date": first.dates.discharge.isoformat() if first.dates.discharge else None,
     }
     async with rig.client() as c:
-        r = await c.post("/v1/private/claims", json=body, headers=H_A)
-        assert r.status_code == 201, r.text
+        r = await create_and_wait(rig, c, body, H_A)
+        assert r.status_code == 200, r.text
         case = r.json()
         by_code = {i["item_code"]: i for i in case["items"]}
         window = by_code["submission_window"]
@@ -204,12 +227,10 @@ async def test_user_without_passages_still_gets_an_honest_all_not_found_case_or_
     rig = Rig(claim_policy("standard", 0))
     rig.docs.add("user-b", "pol-b")  # B owns a ready policy but has no passages in the retriever
     async with rig.client() as c:
-        r = await c.post(
-            "/v1/private/claims",
-            json={"claim_type": "cashless", "policy_document_id": "pol-b"},
-            headers=H_B,
+        r = await create_and_wait(
+            rig, c, {"claim_type": "cashless", "policy_document_id": "pol-b"}, H_B
         )
-    assert r.status_code == 201
+    assert r.status_code == 200
     items = r.json()["items"]
     assert items and all(
         not i["found"] for i in items if i["category"] != SourceType.public_info.value

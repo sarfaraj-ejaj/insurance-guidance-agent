@@ -179,6 +179,7 @@ class ReadingCopierGateway:
         *,
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
+        max_tokens: int | None = None,
     ) -> Completion:
         self.calls += 1
         parsed = copy_label_values(messages[-1].content) if task is Task.EXTRACT else {}

@@ -102,6 +102,7 @@ class ScriptedModel:
         self.raw = raw or {}
         self.calls: list[tuple[Task, list[Message], dict[str, Any] | None]] = []
         self.timeouts: list[float | None] = []
+        self.max_tokens: list[int | None] = []
 
     async def complete(
         self,
@@ -110,9 +111,11 @@ class ScriptedModel:
         *,
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
+        max_tokens: int | None = None,
     ) -> Completion:
         self.calls.append((task, list(messages), json_schema))
         self.timeouts.append(timeout_s)
+        self.max_tokens.append(max_tokens)
         user = messages[-1].content
         topics = re.findall(r"^- (\w+):", user, re.M)
         blocks = dict(re.findall(r"passage_id=(\S+) page=\S+\n(.*?)\n=====END", user, re.S))

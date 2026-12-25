@@ -24,7 +24,7 @@ import signal
 import socket
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -57,6 +57,8 @@ MAX_ATTEMPTS = 3
 BACKOFF_BASE_S = 30.0
 BACKOFF_CAP_S = 600.0
 EMBED_BATCH = 16
+BUSY_POLL_S = 1.0  # sleep between "is a chat request running?" checks
+BUSY_WAIT_MAX_S = 120.0  # ingestion never waits longer than this per model call (no starvation)
 EMBED_DIM = 1024  # bge-m3; must equal private_passage.embedding vector(1024)
 MAX_EMBED_CHARS = 6000  # clause text sent to the embedder (stored text is not truncated)
 STALE_DIR_S = 20 * 60.0  # older job directories belong to a worker that died
@@ -88,6 +90,21 @@ class PassageStoreLike(Protocol):
     ) -> None: ...
 
 
+class GpuBusyProbe(Protocol):
+    """Says whether a user's chat request is using the GPU right now.
+
+    The real probe (Ollama ``GET /api/ps``) must live in ``libs/llm_gateway``: only that package
+    may call model endpoints. Until it provides one the worker uses ``NeverBusy``.
+    """
+
+    async def busy(self) -> bool: ...
+
+
+class NeverBusy:
+    async def busy(self) -> bool:
+        return False
+
+
 @dataclass
 class Deps:
     queue: JobQueueLike
@@ -103,6 +120,12 @@ class Deps:
     temp_root: str | None = None  # where job directories go; None: the system default
     embedding_dim: int = EMBED_DIM
     max_attempts: int = MAX_ATTEMPTS
+    embed_batch: int = EMBED_BATCH
+    gpu_probe: GpuBusyProbe = field(default_factory=NeverBusy)
+    busy_poll_s: float = BUSY_POLL_S
+    busy_wait_max_s: float = BUSY_WAIT_MAX_S
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    waited_s: float = 0.0  # total yielded time for the job in progress (reset per job)
     now: Callable[[], datetime] = field(default_factory=lambda: lambda: datetime.now(UTC))
 
 
@@ -138,10 +161,30 @@ def build_deps() -> Deps:
     )
 
 
+async def wait_while_busy(deps: Deps) -> float:
+    """Yield to a chat request: sleep while the probe says busy, at most ``busy_wait_max_s``.
+
+    Returns the seconds waited. A failing probe counts as idle (ingestion must not stall).
+    """
+    waited = 0.0
+    while waited < deps.busy_wait_max_s:
+        try:
+            if not await deps.gpu_probe.busy():
+                break
+        except Exception:
+            break
+        await deps.sleep(deps.busy_poll_s)
+        waited += deps.busy_poll_s
+    deps.waited_s += waited
+    return waited
+
+
 async def _embed(deps: Deps, texts: list[str]) -> list[list[float]]:
     out: list[list[float]] = []
-    for i in range(0, len(texts), EMBED_BATCH):
-        batch = [t[:MAX_EMBED_CHARS] for t in texts[i : i + EMBED_BATCH]]
+    size = max(deps.embed_batch, 1)
+    for i in range(0, len(texts), size):
+        batch = [t[:MAX_EMBED_CHARS] for t in texts[i : i + size]]
+        await wait_while_busy(deps)
         try:
             vectors = await deps.gateway.embed(batch)
         except Exception as exc:
@@ -260,7 +303,10 @@ async def _pipeline(job: dict[str, Any], deps: Deps) -> str:
         return await _nothing_to_index(deps, user, doc_id, "no_text_extracted")
 
     # extract_fields never raises and never guesses: failures yield all-None fields.
+    await wait_while_busy(deps)
+    extract_start = time.monotonic()
     results = await extract_fields(usable, deps.gateway)
+    extract_s = time.monotonic() - extract_start
     vectors = await _embed(deps, [c.text for c in clauses])
 
     by_page = {p.number: p for p in readable}
@@ -294,12 +340,15 @@ async def _pipeline(job: dict[str, Any], deps: Deps) -> str:
     await _store(deps, user, doc_id, deps.documents.save_fields(user, doc_id, fields))
     await _store(deps, user, doc_id, deps.documents.set_status(user, doc_id, DocStatus.READY))
     log.info(
-        "ingest_done job=%s document=%s passages=%d fields_found=%d truncated=%s",
+        "ingest_done job=%s document=%s passages=%d fields_found=%d truncated=%s"
+        " extract_s=%.1f waited_s=%.1f",
         job["id"],
         doc_id,
         len(rows),
         sum(1 for f in fields if f["value"] is not None),
         outcome.truncated,
+        extract_s,
+        deps.waited_s,
     )
     return DocStatus.READY
 
@@ -316,6 +365,7 @@ async def process_job(job: dict[str, Any], deps: Deps) -> None:
     start = time.monotonic()
     job_id, doc_id = job.get("id"), str(job.get("document_id"))
     status = "unknown"
+    deps.waited_s = 0.0
     try:
         try:
             if int(job.get("attempts") or 1) > deps.max_attempts:
@@ -402,4 +452,13 @@ async def run_forever(
         log.info("worker_stopped worker=%s", deps.worker_id)
 
 
-__all__ = ["Deps", "build_deps", "process_job", "run_forever", "run_once"]
+__all__ = [
+    "Deps",
+    "GpuBusyProbe",
+    "NeverBusy",
+    "build_deps",
+    "process_job",
+    "run_forever",
+    "run_once",
+    "wait_while_busy",
+]

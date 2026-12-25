@@ -250,6 +250,35 @@ class ChecklistItem(BaseModel):
         return self
 
 
+class Stage(StrEnum):
+    """Fixed progress labels for a chat answer. Never text from users or documents."""
+
+    classifying = "classifying"
+    retrieving = "retrieving"
+    analysing = "analysing"
+    verifying = "verifying"
+    composing = "composing"
+
+
+class ClaimStatus(StrEnum):
+    generating = "generating"
+    ready = "ready"
+    failed = "failed"
+
+
+class ClaimProgress(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    done: int = Field(ge=0)
+    total: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _check_bounds(self) -> Self:
+        if self.done > self.total:
+            raise ValueError("done must not exceed total")
+        return self
+
+
 class ClaimCase(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -264,6 +293,8 @@ class ClaimCase(BaseModel):
     generated_at: datetime
     items: list[ChecklistItem]
     disclaimer: str
+    status: ClaimStatus = ClaimStatus.ready
+    progress: ClaimProgress | None = None
 
 
 class AnswerClaim(BaseModel):
