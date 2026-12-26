@@ -46,3 +46,20 @@ jobs:
         run: uv run pytest -m "not db and not ollama"
       - name: Database tests
         run: uv run pytest -m "db and not ollama"
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:static
+      - run: npm run check:a11y
+      - run: npm run check:contract

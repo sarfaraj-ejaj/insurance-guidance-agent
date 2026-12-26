@@ -23,3 +23,11 @@ Read `docs/SLICE-0.md` (current contract) and `docs/adr/0001-project-structure.m
 - Do not try to disable or work around the Windows security policy.
 - Do not hand-edit `uv.lock`; `uv sync` maintains it.
 - Standard library first; add a dependency only if it clearly earns its place, and list it in your report.
+
+## Web (`apps/web`)
+
+- Plain TypeScript: no framework, no bundler, no runtime dependency. It talks only to the HTTP API, on the same origin.
+- Build DOM only through `ui/h.ts`: no `innerHTML`, no browser storage, no third-party scripts, fonts or analytics.
+- All wording lives in `src/strings/`. Never say or imply that a claim will be approved or paid.
+- No new or updated npm package without the user's approval. `just web-wheelhouse` (host) is the only step that uses the network.
+- Commands: `just web-setup`, `just web-check`, `just web-test`, `just web-gates`, `just web-build`, `just web-dev`. The browser smoke test is host-only; see `apps/web/README.md`.
