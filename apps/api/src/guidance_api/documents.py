@@ -13,7 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Protocol
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi import Path as PathParam
 from guidance_core import (
     GuidanceError,
     NotFoundError,
@@ -50,6 +51,8 @@ log = get_logger("guidance_api")
 _DOC_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _FIELDS_VISIBLE = {DocStatus.READY, DocStatus.NEEDS_REVIEW}
 UNAVAILABLE = "The document service is temporarily unavailable. Please try again later."
+MAX_PAGE_TEXT_CHARS = 50_000  # one page is a few thousand; this only bounds a pathological one
+MAX_PAGE_NUMBER = 100_000
 
 
 class DocumentServiceUnavailableError(GuidanceError):
@@ -59,6 +62,35 @@ class DocumentServiceUnavailableError(GuidanceError):
 
 class DocumentConflictError(GuidanceError):
     status = 409
+
+
+NOT_READY = "The document is not ready yet."
+VERSION_CHANGED = "This field has changed since you read it. Load it again and retry."
+JOB_OPEN = "This document is already being processed."
+
+
+def _conflict_responses(**codes: str) -> dict[int | str, dict[str, Any]]:
+    """OpenAPI 409 entry listing each code as a problem+json example (Slice 8, R9)."""
+    examples = {
+        code: {
+            "summary": code,
+            "value": {
+                "type": f"urn:guidance:error:{code}",
+                "title": code.replace("_", " ").capitalize(),
+                "status": 409,
+                "detail": detail,
+                "instance": "/v1/documents/{id}",
+                "request_id": "req_example",
+            },
+        }
+        for code, detail in codes.items()
+    }
+    return {
+        409: {
+            "description": "Conflict. The `type` ends with the code: " + ", ".join(codes) + ".",
+            "content": {"application/problem+json": {"examples": examples}},
+        }
+    }
 
 
 Rows = list[dict[str, Any]]  # before the class: its `list` method shadows the builtin
@@ -158,6 +190,14 @@ class DocumentSummary(BaseModel):
 
 class DocumentList(BaseModel):
     documents: list[DocumentSummary]
+
+
+class PageTextOut(BaseModel):
+    page: int
+    text: str
+    text_source: str
+    quality: str
+    truncated: bool = False  # True when `text` was cut at MAX_PAGE_TEXT_CHARS
 
 
 def _not_found() -> NotFoundError:
@@ -314,12 +354,16 @@ async def _own_document(deps: DocumentDeps, user_id: str, doc_id: str) -> dict[s
 
 def _version_conflict() -> DocumentConflictError:
     return DocumentConflictError(
-        "This field has changed since you read it. Load it again and retry.",
+        VERSION_CHANGED,
         code="version_conflict",
     )
 
 
-@router.put("/v1/documents/{doc_id}/fields/{name}", response_model=FieldOut)
+@router.put(
+    "/v1/documents/{doc_id}/fields/{name}",
+    response_model=FieldOut,
+    responses=_conflict_responses(version_conflict=VERSION_CHANGED, document_not_ready=NOT_READY),
+)
 async def set_field(
     doc_id: str, name: str, body: FieldRequest, user_id: UserId, deps: Deps
 ) -> FieldOut:
@@ -327,7 +371,7 @@ async def set_field(
     if name not in FIELD_NAMES:
         raise _not_found()
     if row["status"] != DocStatus.READY:
-        raise DocumentConflictError("The document is not ready yet.", code="document_not_ready")
+        raise DocumentConflictError(NOT_READY, code="document_not_ready")
     states = await deps.store.get_field_states(user_id, doc_id)
     state = next((s for s in states if s["name"] == name), {})
     if body.expected_version != state.get("version", 0):
@@ -362,18 +406,63 @@ async def field_history(doc_id: str, name: str, user_id: UserId, deps: Deps) -> 
     return HistoryOut(name=name, versions=[VersionOut(**r) for r in rows])
 
 
-@router.post("/v1/documents/{doc_id}/reprocess", status_code=202, response_model=DocumentCreated)
+@router.post(
+    "/v1/documents/{doc_id}/reprocess",
+    status_code=202,
+    response_model=DocumentCreated,
+    responses=_conflict_responses(job_open=JOB_OPEN),
+)
 async def reprocess_document(doc_id: str, user_id: UserId, deps: Deps) -> DocumentCreated:
     """Read the stored file again. The user's confirmations are never touched."""
     await _own_document(deps, user_id, doc_id)
     try:
         await deps.queue.enqueue(user_id, doc_id, mark_queued=True)
     except JobAlreadyOpen:
-        raise DocumentConflictError(
-            "This document is already being processed.", code="job_open"
-        ) from None
+        raise DocumentConflictError(JOB_OPEN, code="job_open") from None
     except Exception as exc:
         log.error("document_reprocess_failure type=%s doc=%s", type(exc).__name__, doc_id)
         raise DocumentServiceUnavailableError(UNAVAILABLE) from None
     log.info("document_reprocess_queued doc=%s", doc_id)
     return DocumentCreated(id=doc_id, status=str(DocStatus.QUEUED))
+
+
+# -- page text (Slice 8, R2) ------------------------------------------------------------------
+
+
+@router.get(
+    "/v1/documents/{doc_id}/pages/{page}",
+    response_model=PageTextOut,
+    responses=_conflict_responses(document_not_ready=NOT_READY),
+)
+async def get_page_text(
+    doc_id: str,
+    page: Annotated[int, PathParam(ge=1, le=MAX_PAGE_NUMBER)],
+    response: Response,
+    user_id: UserId,
+    deps: Deps,
+) -> PageTextOut:
+    """The text of one page of the caller's own ready document, for showing a cited quote in place.
+
+    Not stored anywhere by the page; never logged. Foreign, missing and unknown ids are one 404.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    row = await _own_document(deps, user_id, doc_id)
+    if row["status"] != DocStatus.READY:
+        raise DocumentConflictError("The document is not ready yet.", code="document_not_ready")
+    reader = getattr(deps.store, "page_text", None)
+    if reader is None:  # libs/db has no read method yet: fail closed, fixed text
+        log.error("page_text_not_wired doc=%s", doc_id)
+        raise DocumentServiceUnavailableError(UNAVAILABLE)
+    meta = next((p for p in await deps.store.get_pages(user_id, doc_id) if p["page"] == page), None)
+    text: str | None = await reader(user_id, doc_id, page) if meta is not None else None
+    if meta is None or text is None:
+        raise _not_found()
+    truncated = len(text) > MAX_PAGE_TEXT_CHARS
+    log.info("document_page_read doc=%s page=%d chars=%d", doc_id, page, len(text))
+    return PageTextOut(
+        page=page,
+        text=text[:MAX_PAGE_TEXT_CHARS],
+        text_source=meta["text_source"],
+        quality=meta["quality"],
+        truncated=truncated,
+    )

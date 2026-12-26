@@ -18,6 +18,7 @@ dev = [
 # Each package under libs/* and apps/* has its own pyproject.toml and is a member.
 [tool.uv.workspace]
 members = ["libs/*", "apps/*", "evals"]
+exclude = ["apps/web"]
 
 [tool.pytest.ini_options]
 testpaths = ["libs", "apps", "tests", "evals"]

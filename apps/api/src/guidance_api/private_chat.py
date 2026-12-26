@@ -32,6 +32,7 @@ from guidance_orchestration.budget import CHAT_BUDGET_S
 from guidance_orchestration.cache import process_chat_cache, process_embedding_cache
 from guidance_orchestration.private_adapters import PgFieldsProvider, PgPrivateRetriever
 from guidance_orchestration.private_chat import PrivateDeps, answer_private_question
+from guidance_reasoning import SCAN_NOTICE
 from pydantic import BaseModel, Field, StringConstraints
 
 from guidance_api.chat import ChatResponse
@@ -155,6 +156,8 @@ async def _answer(
         message=result.message,
         disclaimer=result.answer.disclaimer if result.answer else DEFAULT_DISCLAIMER,
         request_id=request_id,
+        notices=list(result.notices),
+        scan_notice=SCAN_NOTICE in result.notices,
     )
 
 

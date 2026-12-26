@@ -126,19 +126,19 @@ async def test_cookie_attributes_in_local_and_test_env() -> None:
     assert raw.startswith(f"{SESSION_COOKIE}=")
     assert "httponly" in low and "samesite=strict" in low and "path=/" in low
     assert "domain" not in low
-    assert "secure" not in low  # dropped only in local/test so plain-HTTP test clients work
+    assert "secure" in low  # always: browsers drop a __Host- cookie without it (Slice 8, R3)
     assert "max-age=" in low
     assert r.headers["cache-control"] == "no-store"
 
 
-def test_secure_cookie_flag_follows_environment() -> None:
+def test_secure_cookie_flag_is_set_in_every_environment() -> None:
     from auth_helpers import make_settings
     from guidance_api.deps import AuthRuntime
     from guidance_auth import InMemoryOtpSender
     from guidance_core import Settings
 
     base = AuthRuntime(make_settings(), InMemoryOtpSender())
-    assert base.secure_cookie is False
+    assert base.secure_cookie is True
     staging = Settings.model_construct(env="staging")
     assert AuthRuntime(staging, InMemoryOtpSender()).secure_cookie is True
 

@@ -11,7 +11,7 @@ from guidance_core import GuidanceError, get_logger, new_id, request_id_var
 from guidance_domain import DEFAULT_DISCLAIMER, Answer, Behaviour
 from guidance_llm import ModelGateway, create_gateway
 from guidance_orchestration import SearchRetriever, answer_public_question, build_public_retriever
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 log = get_logger("guidance_api")
 
@@ -36,6 +36,9 @@ class ChatResponse(BaseModel):
     message: str
     disclaimer: str
     request_id: str
+    # Structured copies of notices already inside ``message`` and ``disclaimer`` (additive).
+    notices: list[str] = Field(default_factory=list)
+    scan_notice: bool = False  # True when the answer rests on text read from a scan
 
 
 @dataclass(frozen=True)

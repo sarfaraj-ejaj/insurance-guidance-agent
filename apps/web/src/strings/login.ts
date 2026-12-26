@@ -1,0 +1,23 @@
+export const login = {
+  title: "Sign in",
+  phoneLabel: "Mobile number",
+  phoneHelp: "An Indian mobile number. We will send you a code by SMS.",
+  phoneError: "Enter a 10-digit Indian mobile number.",
+  sendCode: "Send code",
+  codeLabel: "6-digit code",
+  codeHelp: "Enter the code we sent you. It stops working after a few minutes.",
+  codeError: "Enter the 6-digit code.",
+  verify: "Verify",
+  resend: "Send a new code",
+  resendIn: (seconds: number) => (seconds === 1 ? "You can ask for a new code in 1 second." : `You can ask for a new code in ${seconds} seconds.`),
+  consentLabel: "I agree to how my documents and details are used, as described here.",
+  consentHint: "Only needed the first time you sign in.",
+  consentNeeded: "To create a new account, please tick the box to agree.",
+  consentVersion: (version: string) => `Terms version: ${version}`,
+  // Wording is owned by legal and not final: the page shows this stand-in and says so (D11).
+  consentPlaceholder: "[Consent and privacy text goes here once the legal wording is final.]",
+  placeholderTag: "Placeholder text, not final.",
+  consentMissing: "Creating a new account needs the current terms, which could not be loaded. If you already have an account you can still sign in.",
+  changeNumber: "Use a different number",
+  working: "Please wait",
+} as const;

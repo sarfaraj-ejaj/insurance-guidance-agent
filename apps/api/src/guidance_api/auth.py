@@ -118,6 +118,19 @@ def _require_session(caller: Caller) -> str:
     return caller.session.id
 
 
+class ConsentInfo(BaseModel):
+    version: str
+    text_ref: str  # opaque reference to the consent text the legal owner controls
+
+
+@router.get("/consent", response_model=ConsentInfo)
+async def consent_info(response: Response, rt: Runtime) -> ConsentInfo:
+    """Public, read-only: the consent version ``verify`` expects. No store, no log."""
+    _no_store(response)
+    version = rt.settings.consent_version
+    return ConsentInfo(version=version, text_ref=f"consent/{version}")
+
+
 # -- request ----------------------------------------------------------------------------------
 
 

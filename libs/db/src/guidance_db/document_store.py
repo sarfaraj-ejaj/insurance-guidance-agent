@@ -253,6 +253,17 @@ class PgDocumentStore:
             )
         return [dict(r) for r in rows]
 
+    def _page_text(self, user_id: str, doc_id: str, page: int) -> str | None:
+        with session_scope(user_id, engine=self._engine) as s:
+            rows = s.execute(
+                text(
+                    "SELECT text FROM private_passage WHERE document_id = :id AND page = :page "
+                    "ORDER BY id"
+                ),
+                {"id": doc_id, "page": page},
+            ).all()
+        return "\n\n".join(r[0] for r in rows) if rows else None
+
     def _get_field_states(self, user_id: str, doc_id: str) -> Rows:
         with session_scope(user_id, engine=self._engine) as s:
             rows = s.execute(text(_STATE_SELECT + "ORDER BY name"), {"id": doc_id}).mappings().all()
@@ -377,6 +388,12 @@ class PgDocumentStore:
 
     async def get_pages(self, user_id: str, doc_id: str) -> Rows:
         return await asyncio.to_thread(self._get_pages, user_id, doc_id)
+
+    async def page_text(self, user_id: str, doc_id: str, page: int) -> str | None:
+        """Passages of one page of the user's own document, joined by a blank line in passage
+        (id) order. None when the document is not the user's, does not exist, or has no text on
+        that page: the three cases are indistinguishable by design."""
+        return await asyncio.to_thread(self._page_text, user_id, doc_id, page)
 
     async def get_field_states(self, user_id: str, doc_id: str) -> Rows:
         """Per field: ``name, read_value, read_by, confidence, page, quote, bbox`` (the reading)
@@ -536,7 +553,7 @@ class PgPrivatePassageStore:
             emb = r.get("embedding")
             data.append(
                 {
-                    "id": r.get("id") or f"{doc_id}:{i}:{_new_id()[:8]}",
+                    "id": r.get("id") or f"{doc_id}:{i:06d}:{_new_id()[:8]}",  # sorts in order
                     "doc": doc_id,
                     "uid": user_id,
                     "page": r.get("page"),

@@ -5,6 +5,8 @@ allowed for the environment. Dependencies are injectable and lazy: importing thi
 neither a database nor a disk.
 """
 
+import os
+import re
 from collections.abc import Callable
 from datetime import datetime
 
@@ -18,6 +20,29 @@ from guidance_api.common import build_app
 from guidance_api.deps import DEV_ENVS, LOCAL_ORIGINS, AuthRuntime, AuthStoreLike, utc_now
 from guidance_api.documents import router as documents_router
 from guidance_api.private_chat import router as private_chat_router
+
+ORIGINS_ENV = "GUIDANCE_ALLOWED_ORIGINS"
+_ORIGIN = re.compile(r"(https?)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?")
+
+
+def parse_origins(raw: str, *, require_https: bool) -> tuple[str, ...]:
+    """Comma-separated web origins (``https://app.example.org``) -> a tuple, or SettingsError.
+
+    Only exact origins: no wildcard, path, query or fragment. Staging and production need https.
+    TODO(libs/core): move this into ``Settings`` (``allowed_web_origins``) when that package can
+    be changed; ``create_private_app`` is the only reader.
+    """
+    out: list[str] = []
+    for item in (part.strip() for part in raw.split(",")):
+        if not item:
+            continue
+        m = _ORIGIN.fullmatch(item)
+        if m is None or (require_https and m.group(1) != "https"):
+            raise SettingsError(f"{ORIGINS_ENV} has an entry that is not an allowed origin")
+        origin = item.lower()
+        if origin not in out:
+            out.append(origin)
+    return tuple(out)
 
 
 def build_sender(settings: Settings) -> OtpSender:
@@ -41,7 +66,9 @@ def create_private_app(
     sender = sender if sender is not None else build_sender(settings)
     assert_sender_allowed(settings.env, sender)
     if allowed_origins is None:
-        allowed_origins = LOCAL_ORIGINS if settings.env in DEV_ENVS else ()
+        dev = settings.env in DEV_ENVS
+        configured = parse_origins(os.environ.get(ORIGINS_ENV, ""), require_https=not dev)
+        allowed_origins = (*LOCAL_ORIGINS, *configured) if dev else configured
     app = build_app("private")
     app.state.auth = AuthRuntime(
         settings=settings,

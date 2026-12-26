@@ -54,8 +54,8 @@ CSRF_HEADER = "x-requested-with"
 CSRF_VALUE = "guidance"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 DEV_ENVS = ("local", "test")
-# Origins a browser front end may use against a local/test server. Staging/prod have no
-# list yet (the private app cannot boot there): a setting is needed first, see the report.
+# Origins a browser front end may use against a local/test server. Staging and production take
+# theirs from GUIDANCE_ALLOWED_ORIGINS (see ``private_app.parse_origins``).
 LOCAL_ORIGINS = (
     "http://localhost",
     "http://localhost:3000",
@@ -181,7 +181,9 @@ class AuthRuntime:
 
     @property
     def secure_cookie(self) -> bool:
-        return self.settings.env not in DEV_ENVS
+        # Always: browsers drop a `__Host-` cookie without `Secure`, and Chromium and Firefox
+        # accept a Secure cookie from http://localhost (treated as a secure context).
+        return True
 
     @property
     def stub_identity_allowed(self) -> bool:

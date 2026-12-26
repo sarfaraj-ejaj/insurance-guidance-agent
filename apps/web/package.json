@@ -1,0 +1,21 @@
+{
+  "name": "guidance-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Web front end for the insurance guidance agent (Slice 8). Dev dependencies only; dist/ contains only our code.",
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "build": "node tools/build.mjs",
+    "dev": "node tools/dev-server.mjs",
+    "test": "tsc -p tsconfig.test.json && node --test \".test-build/tests/**/*.test.js\" \"tests/**/*.test.mjs\"",
+    "check:static": "node tools/build.mjs && node tools/check-static.mjs",
+    "check:contract": "node tools/check-contract.mjs",
+    "check:a11y": "tsc -p tsconfig.test.json && node --test \"tests/a11y/**/*.test.mjs\"",
+    "smoke": "node tools/build.mjs && node tools/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  }
+}

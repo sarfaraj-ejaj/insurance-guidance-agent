@@ -72,3 +72,34 @@ worker:
 models:
     ollama pull bge-m3
     ollama list
+
+# ---- apps/web (plain TypeScript; Node comes from .wheelhouse/node, offline like Python) ----
+# Each task gets its own node_modules volume (like the per-task virtualenvs), mounted over apps/web/node_modules.
+webrun := dc + " run --rm -v guidance-web-nm-" + venv + ":/workspace/apps/web/node_modules -w /workspace/apps/web -e npm_config_cache=/workspace/.wheelhouse/npm-cache -e npm_config_offline=true dev"
+
+# HOST, the ONLY web recipe allowed network access: fills .wheelhouse/npm-cache from apps/web/package-lock.json (ignore-scripts).
+web-wheelhouse:
+    powershell -NoProfile -File scripts/web-wheelhouse.ps1
+
+# Container, offline: installs from the npm cache into this task's node_modules volume. Fails with ENOTCACHED, never uses the network.
+web-setup:
+    {{webrun}} npm ci --offline --ignore-scripts --no-audit --no-fund
+
+web-check:
+    {{webrun}} npm run typecheck
+
+web-build:
+    {{webrun}} npm run build
+
+web-test:
+    {{webrun}} npm test
+
+# Static, accessibility and contract gates. The browser smoke test is host-only: see apps/web/README.md.
+web-gates:
+    {{webrun}} npm run check:static
+    {{webrun}} npm run check:a11y
+    {{webrun}} npm run check:contract
+
+# Dev server on http://localhost:3000. Start fixture API servers separately (they listen on the host: ports 8000 public, 8001 private).
+web-dev:
+    {{dc}} run --rm -p 3000:3000 -v guidance-web-nm-{{venv}}:/workspace/apps/web/node_modules -w /workspace/apps/web -e HOST=0.0.0.0 -e PUBLIC_API=http://host.docker.internal:8000 -e PRIVATE_API=http://host.docker.internal:8001 dev npm run dev

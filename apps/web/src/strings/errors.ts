@@ -1,0 +1,16 @@
+export const errors = {
+  signInAgain: "Please sign in again.",
+  reauth: "For your safety, please confirm with a new code to continue.",
+  reload: "Please reload the page and try again.",
+  documentNotReady: "Your document is still being read. Please check again in a moment.",
+  changed: "This changed. Please check it again.",
+  checkInput: "Please check what you entered.",
+  fieldInvalid: "This is not valid.",
+  notFound: "We could not find that.",
+  server: "Something went wrong on our side.",
+  offline: "You appear to be offline.",
+  interrupted: "The connection was lost. Please try again.",
+  generic: "Something went wrong. Please try again.",
+  reference: (id: string) => `Reference: ${id}`,
+  retryIn: (seconds: number) => (seconds === 1 ? "You can try again in 1 second." : `You can try again in ${seconds} seconds.`),
+} as const;

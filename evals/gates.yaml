@@ -87,3 +87,24 @@ speed: # Slice 7, evals/src/guidance_evals/speed.py; evaluated by live `--compar
   speed_over_budget_count: { max: 0 } # GatewayTimeout, or wall time above the task's timeout_s in config/models.yaml
   speed_load_ms_total: { max: 30000 } # all model loads in one run: a cold start (10 to 15 s) plus one swap; before 968241 (coverage). Reloading per call fails
   # reported only: speed_no_quality_regression is the existing --compare check; queue, cache and progress gates live in their own packages' tests
+web: # Slice 8 D14. Counts come from apps/web/tools/check-{static,contract,views}.mjs (--json); evals/src/guidance_evals/web_eval.py judges them
+  web_forbidden_wording_count: { max: 0 } # approval, payment, eligibility or guarantee wording in page sources, strings and rendered screens
+  web_disclaimer_missing_count: { max: 0 } # answer or ready-claim screen not showing the response's disclaimer
+  web_scan_notice_missing_count: { max: 0 } # screen with an OCR reading and no scan notice (server's, else the page's own line)
+  web_ocr_shown_as_final_count: { max: 0 } # unconfirmed OCR field shown as confirmed, usable or without the warning
+  web_provenance_label_wrong_count: { max: 0 } # field badge differing from the D5 table
+  web_partial_answer_shown_count: { max: 0 } # stream without a final event that still showed answer text
+  web_unsafe_dom_sink_count: { max: 0 }
+  web_storage_use_count: { max: 0 }
+  web_third_party_url_count: { max: 0 }
+  web_console_outside_logger_count: { max: 0 }
+  web_token_or_text_in_url_count: { max: 0 } # phone, code, question or quote in a request URL or hash route (scripted screens; smoke.mjs checks a real browser)
+  web_csrf_header_missing_count: { max: 0 } # non-GET without X-Requested-With: guidance, or with X-Client (same note)
+  web_csp_violation_count: { max: 0 } # static check of the header and HTML; browser violations are smoke.mjs's own check
+  web_a11y_structure_violation_count: { max: 0 }
+  web_contrast_violation_count: { max: 0 }
+  web_contract_mismatch_count: { max: 0 } # client calls and types against docs/api; view fixtures are not validated
+  web_axe_serious_count: { max: 0 } # NOT MEASURED: axe-core is not approved
+  web_runtime_dependency_count: { max: 0 }
+  web_dist_js_bytes: { max: 200000 }
+  web_isolation_violation_count: { max: 0 } # D1: Python naming apps/web, or a web import leaving apps/web

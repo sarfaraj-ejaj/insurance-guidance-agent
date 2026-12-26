@@ -1,0 +1,15 @@
+export const account = {
+  title: "Account",
+  signedInAs: "You are signed in.",
+  logout: "Sign out",
+  logoutAll: "Sign out everywhere",
+  logoutAllHelp: "Ends every session on every device, including this one.",
+  deleteAccount: "Delete my account",
+  deleteWarning: "This deletes your account and all your documents. It cannot be undone. You will need a new code to confirm.",
+  deleteConfirm: "Yes, delete everything",
+  reauthTitle: "Confirm with a new code",
+  reauthIntro: "Enter your mobile number and the new code. Your account will be deleted right after.",
+  deleted: "Your account and documents have been deleted.",
+  signedOut: "You have been signed out.",
+  working: "Please wait",
+} as const;

@@ -1,0 +1,102 @@
+/* Base stylesheet from W1 (tokens and layout only); later work packages extend it. No inline styles are
+   allowed by the CSP, so every look is a class here. */
+:root {
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --muted: #4a4a4a;
+  --border: #767676;
+  --accent: #0b4f9c;
+  --accent-fg: #ffffff;
+  --error-bg: #fdecea;
+  --focus: #0b4f9c;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121212; --fg: #f1f1f1; --muted: #c4c4c4; --border: #8c8c8c; --accent: #8ab8f0; --accent-fg: #101010; --error-bg: #3b1f1c; --focus: #8ab8f0; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+#app, main { max-inline-size: 760px; margin-inline: auto; padding: 1rem; }
+main p, main li { max-inline-size: 70ch; }
+.skip { position: absolute; inset-inline-start: -999px; }
+.skip:focus { inset-inline-start: 0; background: var(--bg); padding: 0.75rem; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+button, input, select, textarea { font: inherit; min-block-size: 44px; min-inline-size: 44px; }
+button { background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); border-radius: 6px; padding-inline: 1rem; }
+input, select, textarea { color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; max-inline-size: 100%; }
+.error { background: var(--error-bg); border: 1px solid var(--border); padding: 0.75rem; border-radius: 6px; }
+.reference { color: var(--muted); font-size: 0.875rem; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---- shell and navigation ------------------------------------------------------------------- */
+#site-header, #view { max-inline-size: 760px; margin-inline: auto; padding-inline: 1rem; }
+.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding-block: 0.5rem; border-block-end: 1px solid var(--border); }
+.brand { font-weight: 700; }
+.nav-list { display: flex; flex-wrap: wrap; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
+.nav-list a { display: inline-flex; align-items: center; min-block-size: 44px; padding-inline: 0.75rem; color: var(--accent); }
+.nav-list a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-decoration-thickness: 3px; }
+main { padding-inline: 0; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin-block: 1rem 0.75rem; }
+h2 { font-size: 1.2rem; margin-block: 1.25rem 0.5rem; }
+a { color: var(--accent); }
+.link, a.button { display: inline-flex; align-items: center; min-block-size: 44px; }
+a.button { background: var(--accent); color: var(--accent-fg); border-radius: 6px; padding-inline: 1rem; text-decoration: none; }
+
+/* ---- utilities ------------------------------------------------------------------------------ */
+.sr-only { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.help { color: var(--muted); font-size: 0.9rem; margin-block: 0.25rem; }
+.placeholder, .empty { color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.75rem; }
+button.danger { background: transparent; color: var(--fg); border: 2px solid var(--fg); }
+button:disabled, input:disabled { opacity: 0.6; cursor: not-allowed; }
+button.secondary, .actions button + button { background: transparent; color: var(--accent); }
+
+/* ---- forms ---------------------------------------------------------------------------------- */
+.field { display: flex; flex-direction: column; gap: 0.25rem; margin-block: 0.75rem; }
+.field label { font-weight: 600; }
+.field input, .field select, .field textarea { inline-size: 100%; }
+textarea { min-block-size: 8rem; resize: vertical; }
+.field-error { color: var(--fg); border-inline-start: 4px solid var(--fg); padding-inline-start: 0.5rem; font-weight: 600; }
+input[aria-invalid="true"], textarea[aria-invalid="true"] { border: 2px solid var(--fg); }
+.check { display: flex; align-items: flex-start; gap: 0.5rem; min-block-size: 44px; }
+.check input { flex: none; }
+.consent { margin-block: 0.75rem; }
+.status { min-block-size: 1.5rem; color: var(--muted); }
+progress { inline-size: 100%; block-size: 1rem; accent-color: var(--accent); }
+
+/* ---- documents and fields ------------------------------------------------------------------- */
+.doc-list, .fields, .citations, .claims { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+.doc, .fields > li { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; }
+.doc-title { font-weight: 600; }
+.doc-meta, .doc-date, .source, .needs-count { color: var(--muted); font-size: 0.9rem; }
+.chip { display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: 0.125rem 0.625rem; font-size: 0.85rem; background: transparent; color: var(--fg); }
+.chip-queued::before, .chip-processing::before { content: "… "; }
+.chip-ready::before { content: "• "; }
+.chip-needs_review { border-width: 2px; font-weight: 600; }
+.chip-failed { border-style: dashed; border-width: 2px; }
+.doc-failed { color: var(--fg); }
+.value { font-weight: 600; }
+.value-none { font-weight: 400; color: var(--muted); }
+.needs { border-inline-start: 4px solid var(--accent); padding-inline-start: 0.75rem; }
+.editor, .history, .confirm { margin-block: 0.5rem; }
+.reading { color: var(--muted); }
+
+/* ---- answers and citations: a neutral card, never success or failure colours ------------------ */
+.answer-card { border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-block: 1rem; background: var(--bg); }
+.answer-message { white-space: pre-wrap; }
+.disclaimer { color: var(--muted); font-size: 0.9rem; border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; margin-block-start: 0.75rem; }
+.notices, .notice, .scan-notice { border: 1px dashed var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; margin-block: 0.5rem; }
+.citation { border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; }
+.citation blockquote { margin: 0.25rem 0; padding-inline-start: 0.75rem; border-inline-start: 3px solid var(--border); overflow-wrap: anywhere; }
+.citation-place { font-weight: 600; }
+.citation-note { color: var(--muted); font-size: 0.9rem; }
+.page-panel { border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; margin-block-start: 0.5rem; }
+.page-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+mark { background: Highlight; color: HighlightText; padding-inline: 0.125rem; outline: 1px solid var(--fg); }
+@media (forced-colors: active) { .chip, .answer-card, .citation { border-color: CanvasText; } }
+
+/* ---- wider screens -------------------------------------------------------------------------- */
+@media (min-width: 640px) {
+  #site-header, #view { padding-inline: 0; }
+  .field { max-inline-size: 28rem; }
+  .field textarea { max-inline-size: none; }
+}
