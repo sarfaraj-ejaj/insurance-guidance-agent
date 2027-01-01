@@ -12,7 +12,15 @@ from dataclasses import dataclass
 from guidance_domain import Passage
 from guidance_llm import ModelGateway
 
-from guidance_retrieval.types import Filters, Hit, NoopReranker, PassageIndex, Reranker
+from guidance_retrieval.merged import MergedIndex
+from guidance_retrieval.types import (
+    Filters,
+    Hit,
+    NoopReranker,
+    PassageIndex,
+    RegulationIndex,
+    Reranker,
+)
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +51,14 @@ class SearchResult:
 
 class Retriever:
     def __init__(
-        self, index: PassageIndex, gateway: ModelGateway, reranker: Reranker | None = None
+        self,
+        index: PassageIndex,
+        gateway: ModelGateway,
+        reranker: Reranker | None = None,
+        *,
+        regulation: RegulationIndex | None = None,
     ) -> None:
-        self._index = index
+        self._index = index if regulation is None else MergedIndex(index, regulation)
         self._gateway = gateway
         self._reranker: Reranker = reranker or NoopReranker()
 

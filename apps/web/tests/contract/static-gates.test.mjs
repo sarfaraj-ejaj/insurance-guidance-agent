@@ -51,3 +51,12 @@ test("broken variant: low contrast tokens are caught in either colour scheme", (
   assert.ok(contrastViolations(css("#bbbbbb", "#f1f1f1")).some((v) => v.match.startsWith("light")));
   assert.ok(contrastViolations(css("#1a1a1a", "#333333")).some((v) => v.match.startsWith("dark")));
 });
+
+test("staff code may name the API's values, and nothing else may", () => {
+  for (const ok of ['const s = "approved";', 'const r = "approver";', "const p = `${path}/approve`;"]) {
+    assert.deepEqual(gatesOf("src/admin/a.ts", ok), [], ok);
+    assert.deepEqual(gatesOf("src/views/a.ts", ok), ["web_forbidden_wording_count"], ok);
+  }
+  assert.deepEqual(gatesOf("src/admin/a.ts", 'const s = "Your claim is approved";'), ["web_forbidden_wording_count"]);
+  assert.deepEqual(gatesOf("src/strings/admin.ts", 'const s = "approved";'), ["web_forbidden_wording_count"]);
+});

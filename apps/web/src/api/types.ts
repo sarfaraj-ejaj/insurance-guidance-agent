@@ -18,6 +18,14 @@ export type Citation = {
   quote: string;
   passage_id: string | null;
   read_by: TextSource;
+  /** Regulation citations only: null or absent when not known. */
+  publisher?: string | null;
+  reference_no?: string | null;
+  issued_on?: string | null;
+  effective_from?: string | null;
+  effective_to?: string | null; // exclusive
+  clause_ref?: string | null;
+  source_url?: string | null;
 };
 
 export type AnswerClaim = { text: string; basis: string; citation_ids: string[] };
@@ -101,13 +109,21 @@ export type ClaimStatus = "generating" | "ready" | "failed";
 export type ItemState = "todo" | "done" | "not_applicable";
 
 export type ClaimCitation = {
-  source: "your_document" | "general_information";
+  source: "your_document" | "general_information" | "regulation";
   document_id: string | null;
   page: number | null;
   quote: string;
   passage_id: string | null;
   version: string | null;
   read_by: TextSource;
+  /** Regulation citations only: null or absent when not known. */
+  publisher?: string | null;
+  reference_no?: string | null;
+  issued_on?: string | null;
+  effective_from?: string | null;
+  effective_to?: string | null; // exclusive
+  clause_ref?: string | null;
+  source_url?: string | null;
 };
 
 export type ClaimItem = {
@@ -123,6 +139,8 @@ export type ClaimItem = {
   due_basis: string | null;
   conflict: boolean;
   state: ItemState;
+  /** About the cited regulation's version. */
+  version_note?: string | null;
 };
 
 export type CreateClaimRequest = {

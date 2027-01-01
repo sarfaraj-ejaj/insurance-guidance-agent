@@ -134,3 +134,13 @@ test("an upstream that is down gives 502 with a fixed body", async () => {
   assert.match(r.headers.get("content-type"), /problem\+json/);
   dead.close();
 });
+
+test("staff mode proxies /library only; the customer mode never does", async () => {
+  const staff = createDevServer({ distDir: dist, libraryApi: `http://127.0.0.1:${priv.address().port}` });
+  const at = `http://127.0.0.1:${await listen(staff)}`;
+  const r = await fetch(`${at}/library/queue`);
+  assert.equal(r.headers.get("x-from"), "priv");
+  assert.equal((await fetch(`${at}/v1/documents`)).status, 404);
+  assert.equal((await fetch(`${base}/library/queue`)).status, 404);
+  staff.close();
+});

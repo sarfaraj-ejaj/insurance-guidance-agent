@@ -28,6 +28,7 @@ export function claimPollDelay(waitedMs: number): number {
 
 const toCitation = (id: string, c: ClaimCitation): Citation => ({
   id, source_type: c.source, document_id: c.document_id, version: c.version, page: c.page, bbox: null, quote: c.quote, passage_id: c.passage_id, read_by: c.read_by,
+  publisher: c.publisher, reference_no: c.reference_no, issued_on: c.issued_on, effective_from: c.effective_from, effective_to: c.effective_to, clause_ref: c.clause_ref, source_url: c.source_url,
 });
 
 type Dates = { admission: string; discharge: string; event: string };
@@ -377,6 +378,7 @@ function itemRow(it: ClaimItem, st: State, a: Actions): VNode {
     !it.found ? h("p", { class: "not-found" }, S.claim.notFoundInDocuments) : null,
     due !== "" ? h("p", { class: "due" }, S.claim.dueOn(due), it.due_basis !== null && it.due_basis !== "" ? ` (${it.due_basis})` : "") : null,
     it.conflict ? h("p", { class: "conflict" }, S.claim.conflict) : null,
+    it.version_note ? h("p", { class: "version-note" }, it.version_note) : null,
     cite !== null ? citationCard(toCitation(`cite-${it.id}`, cite), { documentLabel: label, id: `cite-${it.id}` }) : null,
     h("div", { class: "field" },
       h("label", { for: `state-${it.id}` }, S.claim.stateLabel(it.label)),

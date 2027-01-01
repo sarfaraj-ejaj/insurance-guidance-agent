@@ -25,7 +25,9 @@ from guidance_domain.models import (
     SourceType,
     Stage,
     Support,
+    TemporalBasis,
     TextSource,
+    VersionState,
     usable_value,
 )
 
@@ -54,6 +56,8 @@ __all__ = [
     "SourceType",
     "Stage",
     "Support",
+    "TemporalBasis",
     "TextSource",
+    "VersionState",
     "usable_value",
 ]

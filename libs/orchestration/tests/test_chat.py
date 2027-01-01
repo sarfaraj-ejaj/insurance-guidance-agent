@@ -26,7 +26,7 @@ async def test_answer(make_retriever) -> None:  # noqa: ANN001
     assert r.answer.disclaimer
     assert r.answer.citations[0].passage_id == "waiting-period.basic.1"
     assert r.prompt_versions == {
-        "classify": "classify.v3",
+        "classify": "classify.v4",
         "rewrite": "rewrite.v1",
         "compose": "compose.v1",
     }

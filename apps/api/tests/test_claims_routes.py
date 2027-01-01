@@ -378,6 +378,8 @@ async def test_create_happy_path_renders_templates_and_quotes(rig: Rig) -> None:
     assert sub["citation"] == {
         "source": "your_document", "document_id": "pol-a", "page": 7, "quote": QUOTE,
         "passage_id": None, "version": None, "read_by": "text_layer",
+        **dict.fromkeys(("publisher", "reference_no", "issued_on", "effective_from",
+                         "effective_to", "clause_ref", "source_url")),
     }  # fmt: skip
     assert "31 December 2026" in sub["due_basis"] and sub["label"] and sub["detail"]
     missing = case["items"][1]

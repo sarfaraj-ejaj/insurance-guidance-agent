@@ -7,7 +7,14 @@ from typing import Any, Literal
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from guidance_core import GuidanceError, TooManyRequestsError, get_logger, new_id, request_id_var
+from guidance_core import (
+    GuidanceError,
+    SettingsError,
+    TooManyRequestsError,
+    get_logger,
+    new_id,
+    request_id_var,
+)
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
@@ -16,6 +23,9 @@ REQUEST_ID_HEADER = "X-Request-ID"
 _VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 
 log = get_logger("guidance_api")
+
+Service = Literal["public", "private", "library"]
+_ORIGIN = re.compile(r"(https?)://([A-Za-z0-9.-]+)(:[0-9]{1,5})?")
 
 BUSY_MESSAGE = "The assistant is busy right now. Please try again in a moment."
 TIMEOUT_MESSAGE = "This took too long and was stopped. Please try again."
@@ -53,6 +63,27 @@ def model_error(exc: BaseException) -> GuidanceError | None:
     if getattr(exc, "code", None) == "gateway_busy":
         return BusyError()
     return None
+
+
+def parse_origins(
+    raw: str, *, require_https: bool, env_name: str = "GUIDANCE_ALLOWED_ORIGINS"
+) -> tuple[str, ...]:
+    """Comma-separated web origins (``https://app.example.org``) -> a tuple, or SettingsError.
+
+    Only exact origins: no wildcard, path, query or fragment. Staging and production need https.
+    TODO(libs/core): move this into ``Settings`` when that package can be changed.
+    """
+    out: list[str] = []
+    for item in (part.strip() for part in raw.split(",")):
+        if not item:
+            continue
+        m = _ORIGIN.fullmatch(item)
+        if m is None or (require_https and m.group(1) != "https"):
+            raise SettingsError(f"{env_name} has an entry that is not an allowed origin")
+        origin = item.lower()
+        if origin not in out:
+            out.append(origin)
+    return tuple(out)
 
 
 Scope = MutableMapping[str, Any]
@@ -198,7 +229,7 @@ async def _http_error_handler(request: Request, exc: Exception) -> Response:
     )
 
 
-def install_common(app: FastAPI, service: Literal["public", "private"]) -> None:
+def install_common(app: FastAPI, service: Service) -> None:
     app.add_middleware(RequestIdMiddleware)
     app.add_exception_handler(GuidanceError, _guidance_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
@@ -209,7 +240,7 @@ def install_common(app: FastAPI, service: Literal["public", "private"]) -> None:
         return {"status": "ok", "service": service}
 
 
-def build_app(service: Literal["public", "private"]) -> FastAPI:
+def build_app(service: Service) -> FastAPI:
     app = FastAPI(
         title=f"Insurance guidance ({service})",
         docs_url=None,

@@ -1,0 +1,19 @@
+FICTIONAL INSURANCE AUTHORITY
+Fictional Claim Handling Regulations (invented test text)
+These rules are made up and apply to no one.
+CHAPTER I
+PRELIMINARY
+1. Short title. These are the Fictional Claim Handling Regulations.
+2. Definitions. In these regulations:
+(a) "insurer" means an invented insurance company;
+(b) "claimant" means an invented person who makes a claim.
+CHAPTER II - CLAIMS
+3. Intimation of a claim.
+3.1 An insurer shall acknowledge an intimation within 2 fictional days.
+3.2 The acknowledgement shall state the following:
+1. The reference of the claim;
+2. The name of the desk handling it.
+Provided that a claimant may ask for the reference again.
+3.3 A query shall be raised only once.
+Annexure I
+1. Form of acknowledgement.

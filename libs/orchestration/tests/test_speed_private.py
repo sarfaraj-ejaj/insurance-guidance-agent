@@ -4,6 +4,7 @@ from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from guidance_domain import Behaviour, Passage, Stage
 from guidance_llm import (
     Completion,
@@ -17,6 +18,7 @@ from guidance_llm import (
 )
 from guidance_orchestration import private_chat
 from guidance_orchestration.cache import ChatCache
+from guidance_orchestration.chat import OUT_OF_SCOPE_MESSAGE
 from guidance_orchestration.private_chat import PRIVATE_RETRIEVE_K, PrivateDeps
 from guidance_orchestration.prompts import load_prompt
 
@@ -108,6 +110,30 @@ async def test_unusable_merged_reply_falls_back_to_the_masked_question() -> None
     r, d = await ask(gw, [mk("p1", COVER_Q)], q="Is my knee surgery covered?")
     assert r.behaviour is Behaviour.answer
     assert d.retriever.calls[0][1] == "Is my knee surgery covered?"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("second", "refused"),
+    [
+        ("general_question", False),
+        ("account_specific", False),
+        ("out_of_scope", True),
+        ("smalltalk", True),
+    ],
+)
+async def test_out_of_scope_needs_the_public_classifier_to_agree(
+    second: str, refused: bool
+) -> None:
+    first = {"intent": "out_of_scope", "query": "rules reply time"}
+    gw = FakeGateway(
+        [first, {"intent": second, "clarifying_questions": []}, GOOD, NO_OPP, compose()]
+    )
+    r, d = await ask(gw, [mk("p1", COVER_Q)], q="Is my knee surgery covered?")
+    assert (r.message == OUT_OF_SCOPE_MESSAGE) is refused
+    assert [c.task for c in gw.calls][:2] == [Task.CLASSIFY, Task.CLASSIFY]
+    assert r.prompt_versions["classify"] == "classify.v4"
+    if not refused:  # the query written for a refusal is not used
+        assert d.retriever.calls[0][1] == "Is my knee surgery covered?"  # type: ignore[attr-defined]
 
 
 async def test_retrieval_k_is_five() -> None:

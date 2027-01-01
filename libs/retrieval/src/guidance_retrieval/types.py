@@ -2,9 +2,10 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Protocol
 
-from guidance_domain import LineOfBusiness, Passage, SourceType
+from guidance_domain import LineOfBusiness, Passage, SourceType, TemporalBasis
 
 
 @dataclass(frozen=True)
@@ -12,6 +13,9 @@ class Filters:
     line_of_business: LineOfBusiness | None = None
     language: str | None = None
     source_types: Sequence[SourceType] | None = None
+    # Regulation passages only; ``matches`` ignores both.
+    as_of: date | None = None  # None means today
+    temporal_basis: TemporalBasis | None = None  # None means documents of either basis
 
     def matches(self, p: Passage) -> bool:
         if self.line_of_business is not None and p.line_of_business != self.line_of_business:
@@ -35,6 +39,38 @@ class PassageIndex(Protocol):
     async def fulltext(self, query: str, filters: Filters, limit: int) -> list[Hit]: ...
 
     async def vector(self, embedding: list[float], filters: Filters, limit: int) -> list[Hit]: ...
+
+
+class ScoredPassage(Protocol):
+    @property
+    def passage(self) -> Passage: ...
+
+    @property
+    def rank_score(self) -> float: ...
+
+
+class RegulationIndex(Protocol):
+    """Published regulatory text in force on ``as_of``; ``guidance_db``'s store matches this."""
+
+    async def fulltext(
+        self,
+        query: str,
+        *,
+        as_of: date | None,
+        limit: int,
+        line_of_business: str | None = None,
+        temporal_basis: str | None = None,
+    ) -> Sequence[ScoredPassage]: ...
+
+    async def vector(
+        self,
+        embedding: list[float],
+        *,
+        as_of: date | None,
+        limit: int,
+        line_of_business: str | None = None,
+        temporal_basis: str | None = None,
+    ) -> Sequence[ScoredPassage]: ...
 
 
 class Reranker(Protocol):

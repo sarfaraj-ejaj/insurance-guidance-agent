@@ -1,0 +1,124 @@
+# Source register for the regulatory library (docs/SLICE-9.md). Metadata only.
+# No regulatory text belongs in this repository; files live in GUIDANCE_LIBRARY_DIR.
+#
+# Values come from the Slice 9 plan (web pages read 2026-12-26, no PDF opened).
+# `verified: false` means not checked against the official file; `value: null` means unknown.
+# Titles and classifications are also unchecked against the files. sha256 stays empty until
+# a person loads the file. Nothing here is legal advice.
+
+sources:
+  - id: irdai-ppi-regulations-2024
+    title: >-
+      IRDAI (Protection of Policyholders' Interests, Operations and Allied Matters of Insurers)
+      Regulations, 2024
+    publisher: IRDAI
+    kind: regulations
+    official_url: https://irdai.gov.in/document-detail?documentId=4590885
+    reference_no: {value: null, verified: false}
+    issued_on: {value: 2024-03-22, verified: false} # from a search summary
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      IRDAI website policies allow reproduction if accurate, not misleading and acknowledged.
+      Gazette matter status unverified.
+    load_status: candidate
+    files:
+      - {label: bilingual, listed_size: 1.6 MB, sha256: ""}
+
+  - id: irdai-health-master-circular-2024
+    title: Master Circular on Health Insurance Business
+    publisher: IRDAI
+    kind: master_circular
+    official_url: https://irdai.gov.in/document-detail?documentId=4942918
+    reference_no: {value: null, verified: false} # secondary sites disagree
+    issued_on: {value: 2024-05-29, verified: false} # from the file name
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      IRDAI website policies allow reproduction if accurate, not misleading and acknowledged.
+    load_status: candidate
+    files:
+      - {label: English, listed_size: 940 KB, sha256: ""}
+      - {label: English annexure, listed_size: 1.1 MB, sha256: ""}
+
+  - id: irdai-insurance-products-regulations-2024
+    title: IRDAI (Insurance Products) Regulations, 2024
+    publisher: IRDAI
+    kind: regulations
+    official_url: https://irdai.gov.in/document-detail?documentId=4590475
+    reference_no: {value: null, verified: false}
+    issued_on: {value: null, verified: false}
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      IRDAI website policies allow reproduction if accurate, not misleading and acknowledged.
+      Gazette matter status unverified.
+    load_status: candidate
+    files:
+      - {label: single file, listed_size: 1.1 MB, sha256: ""}
+
+  - id: irdai-ppi-master-circular-2024
+    title: Master Circular on Protection of Policyholders' Interests, 2024
+    publisher: IRDAI
+    kind: master_circular
+    official_url: https://irdai.gov.in/document-detail?documentId=5625747
+    reference_no: {value: "IRDAI/PP&GR/CIR/MISC/117/9/2024", verified: false} # secondary source
+    issued_on: {value: 2024-09-05, verified: false} # secondary source
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      IRDAI website policies allow reproduction if accurate, not misleading and acknowledged.
+    load_status: candidate
+    files:
+      - {label: English, listed_size: 87.2 MB, sha256: ""}
+
+  - id: irdai-general-insurance-master-circular
+    title: Master Circular on General Insurance Business
+    publisher: IRDAI
+    kind: master_circular
+    official_url: https://irdai.gov.in/document-detail?documentId=5025428
+    reference_no: {value: null, verified: false}
+    issued_on: {value: 2024-06-11, verified: false} # from a search summary
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      IRDAI website policies allow reproduction if accurate, not misleading and acknowledged.
+    load_status: candidate
+    files:
+      - {label: English, listed_size: 12.8 MB, sha256: ""}
+
+  - id: insurance-ombudsman-rules-2017-cio
+    title: Insurance Ombudsman Rules, 2017 (consolidated, CIO copy)
+    publisher: Council for Insurance Ombudsmen
+    kind: rules
+    official_url: https://www.cioins.co.in/OmbudsmanRules2017
+    reference_no: {value: null, verified: false}
+    issued_on: {value: null, verified: false}
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      The CIO disclaimer forbids copying, distribution and derivative works. Do not ingest
+      without written permission.
+    load_status: do_not_ingest
+    files: []
+
+  - id: insurance-ombudsman-rules-2017-dfs
+    title: Insurance Ombudsman Rules, 2017 (last amended on 18.5.2021, DFS copy)
+    publisher: Department of Financial Services
+    kind: rules
+    official_url: https://www.financialservices.gov.in/sites/default/files/Act-Policies/2026-01/The-Insurance-Ombudsman-Rules-2017--Last-amended-on-18.5.2021.pdf
+    reference_no: {value: null, verified: false}
+    issued_on: {value: null, verified: false}
+    effective_from: {value: null, verified: false}
+    licence_note: >-
+      DFS web policies require permission by email before reproduction. Misses the 2023
+      amendment. URL from a search result, not opened.
+    load_status: hold
+    files:
+      - {label: PDF, listed_size: unknown, sha256: ""}
+
+  - id: insurance-ombudsman-amendment-rules-2023
+    title: Insurance Ombudsman (Amendment) Rules, 2023
+    publisher: Government of India (e-Gazette)
+    kind: rules
+    official_url: null # not found
+    reference_no: {value: "G.S.R. 828(E)", verified: false}
+    issued_on: {value: 2023-11-09, verified: false}
+    effective_from: {value: null, verified: false}
+    licence_note: Gazette matter status unverified; legal review needed.
+    load_status: hold
+    files: []

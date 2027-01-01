@@ -2,7 +2,7 @@
 // the page adds labels only, and no sentence about coverage, eligibility, likelihood or payment.
 import type { ChatResponse, Citation } from "../../api/types.js";
 import { S } from "../../strings.js";
-import { citationCard, type CardCtx, type PanelState } from "../../ui/citation/index.js";
+import { citationCard, isOwnDocument, type CardCtx, type PanelState } from "../../ui/citation/index.js";
 import { h, type RefFn, type VNode } from "../../ui/h.js";
 
 /** ChatResponse plus the structured fields A7 added (api/types.ts is W1's; see the report). */
@@ -75,7 +75,7 @@ export function responseView(res: ChatResult, ctx: ResponseCtx): VNode {
       ? h(
           "section",
           { class: "citations" },
-          h("h3", {}, S.chat.citationsHeading),
+          h("h3", {}, cites.every(isOwnDocument) ? S.chat.citationsHeading : S.chat.sourcesHeading),
           cites.map((c, i) => {
             const cc: CardCtx = { documentLabel: ctx.kindLabel(c.document_id), id: ids[i] as string, panel: ctx.citations?.panel(i) ?? null };
             if (ctx.citations !== undefined) {

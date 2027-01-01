@@ -119,6 +119,11 @@ function matches(re, text, gate, file) {
   return [...text.matchAll(re)].map((m) => ({ gate, file, line: text.slice(0, m.index).split("\n").length, match: m[0].slice(0, 60) }));
 }
 
+// The library API's own values for its second person and published state. In the staff code (src/admin
+// and its build) exactly these string literals are allowed; any sentence with the word is still caught,
+// and the wording staff see (src/strings/admin.ts) is not exempt.
+const STAFF_WIRE_VALUES = new Set(["approve", "approved", "approver", "/approve"]);
+
 /** Violations in one file. `path` decides the language; only src/log.* (and its build) may use console. */
 export function scanFile(path, text, { isLogger = /(?:^|\/)(?:src\/)?log\.(?:ts|js)$/.test(path), wording = WORDING } = {}) {
   const ext = extname(path);
@@ -134,7 +139,8 @@ export function scanFile(path, text, { isLogger = /(?:^|\/)(?:src\/)?log\.(?:ts|
     out.push(...matches(SINK, body, "web_unsafe_dom_sink_count", path));
     out.push(...matches(STORAGE, body, "web_storage_use_count", path));
     if (!isLogger) out.push(...matches(CONSOLE, body, "web_console_outside_logger_count", path));
-    for (const s of lexed.strings) words(s.text, s.line);
+    const staff = /(?:^|\/)admin\//.test(path);
+    for (const s of lexed.strings) if (!(staff && STAFF_WIRE_VALUES.has(s.text))) words(s.text, s.line);
   } else if (ext === ".html") {
     body = text.replace(/<!--[\s\S]*?-->/g, "");
     out.push(...matches(SINK, body, "web_unsafe_dom_sink_count", path));
@@ -204,8 +210,9 @@ async function cspViolations(publicDir) {
 
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
 
-/** `builtDir` is compiled output of src/ (dist/ or .test-build/src). */
-export async function runStaticChecks({ root, builtDir }) {
+/** `builtDir` is compiled output of src/ (dist/ or .test-build/src); `staffDir` the staff bundle, if built
+ *  apart. The size gate is the customer page's: staff files are scanned but not counted. */
+export async function runStaticChecks({ root, builtDir, staffDir }) {
   const { allStrings, FORBIDDEN_WORDING } = await import(pathToFileURL(join(builtDir, "strings.js")).href);
   const violations = [];
   const rel = (f) => relative(root, f).split(sep).join("/");
@@ -213,14 +220,14 @@ export async function runStaticChecks({ root, builtDir }) {
   let jsFiles = 0;
   let files = 0;
   let htmlFiles = 0;
-  for (const dir of [join(root, "src"), join(root, "public"), builtDir]) {
-    for (const file of walk(dir)) {
+  for (const dir of [join(root, "src"), join(root, "public"), join(root, "public-admin"), builtDir, ...(staffDir ? [staffDir] : [])]) {
+    for (const file of existsSync(dir) ? walk(dir) : []) {
       if (![".ts", ".js", ".mjs", ".html", ".css", ".json", ".svg"].includes(extname(file))) continue;
       const isLogger = /^log\.(ts|js)$/.test(basename(file)) && relative(dir, file) === basename(file);
       files++;
       if (file.endsWith(".html")) htmlFiles++;
       violations.push(...scanFile(rel(file), readFileSync(file, "utf8"), { isLogger, wording: FORBIDDEN_WORDING }));
-      if (dir === builtDir && file.endsWith(".js")) {
+      if (dir === builtDir && file.endsWith(".js") && !/^(admin\/|strings\/admin\.js$)/.test(relative(dir, file).split(sep).join("/"))) {
         jsBytes += statSync(file).size;
         jsFiles++;
       }
@@ -251,7 +258,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     console.error("dist/ is missing: run `npm run build` first");
     process.exit(1);
   }
-  const { violations, jsBytes, checked } = await runStaticChecks({ root, builtDir: dist });
+  const { violations, jsBytes, checked } = await runStaticChecks({ root, builtDir: dist, staffDir: join(root, "dist-admin") });
   const metrics = Object.fromEntries(GATES.map((g) => [g, g === "web_dist_js_bytes" ? jsBytes : violations.filter((v) => v.gate === g).length]));
   for (const g of GATES) console.info(g === "web_dist_js_bytes" ? `${g}=${jsBytes} (max ${MAX_DIST_JS_BYTES})` : `${g}=${metrics[g]}`);
   const out = jsonPath(process.argv);

@@ -35,6 +35,20 @@ npm run check:a11y
 | `check:contract` | every API call's method, path, query, JSON body and response type against `docs/api/*.openapi.json` |
 | `check:a11y` | heading, label, name, landmark, tabindex and error-role structure of every screen (no axe-core) |
 
+## Staff screens (library review, Slice 9)
+
+A second bundle, `src/admin/` with its wording in `src/strings/admin.ts`, built to `dist-admin/` by the
+same `npm run build`. It calls only `/library/*` and must be served by the library app's own origin.
+The library app does not serve static files yet. For development, after `npm run build`, with the
+library app on :8002 and `GUIDANCE_LIBRARY_ALLOWED_ORIGINS=http://localhost:3002`:
+
+```powershell
+npm run dev:admin
+```
+
+The customer size gate counts `dist/` only. The wording gate allows the API's exact values
+`approve`, `approved`, `approver` in `src/admin/`; the screens say "Publish".
+
 ## Browser smoke test
 
 Needs Edge or Chrome on the host and the fixture API (fake data, fake models, in memory; Python, so

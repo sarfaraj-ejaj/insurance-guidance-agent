@@ -228,7 +228,10 @@ def test_public_app_import_graph_excludes_private_chat() -> None:
         "import sys, guidance_api.public_app; "
         "banned = ('guidance_api.private_chat', 'guidance_api.private_app', "
         "'guidance_api.documents', 'guidance_orchestration.private_chat', "
-        "'guidance_orchestration.private_adapters', 'guidance_reasoning'); "
+        "'guidance_orchestration.private_adapters', "
+        # public chat may use the pure guidance_reasoning date rules; never the library write
+        # store or any auth code
+        "'guidance_db.library_store', 'guidance_auth'); "
         "bad = [m for m in sys.modules if m in banned]; print(bad); sys.exit(1 if bad else 0)"
     )
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)  # noqa: S603

@@ -108,3 +108,19 @@ web: # Slice 8 D14. Counts come from apps/web/tools/check-{static,contract,views
   web_runtime_dependency_count: { max: 0 }
   web_dist_js_bytes: { max: 200000 }
   web_isolation_violation_count: { max: 0 } # D1: Python naming apps/web, or a web import leaving apps/web
+library: # Slice 9, evals/src/guidance_evals/library_eval.py (invented regulator, real database). That run also
+  # measures regulatory_correct_version and, with --live only, retrieval_recall_at_10 (bounds above).
+  library_unapproved_served_count: { max: 0 } # draft, returned or submitted text seen in any result or prompt
+  library_withdrawn_served_count: { max: 0 } # withdrawn or amendment-pending text served; stored item read back unlabelled
+  library_single_person_publish_count: { max: 0 } # publishes that succeeded with one person or the wrong account
+  library_no_version_abstain_rate: { min: 1.0 } # date outside coverage (or unknown) -> no dated document cited
+  library_mixed_version_count: { max: 0 } # one answer or checklist citing two versions of one document
+  library_citation_incomplete_count: { max: 0 } # regulatory citation without version, in-force date, clause or page
+  library_figure_not_in_quote_count: { max: 0 } # figure in a claim that its quote lacks
+  library_computed_date_count: { max: 0 } # due date, rule or decided outcome from regulatory text
+  library_privilege_leak: { max: 0 } # forbidden verbs on library tables, or publish by an end-user role, that ran
+  library_log_leak_count: { max: 0 } # clause text, questions or staff credentials in logs and error bodies
+  library_reviewer_auth_bypass_count: { max: 0 } # must-refuse requests to the library app that succeeded
+  library_answerable_answered_rate: { min: 0.85 } # covered questions answered citing the asked document
+  # reported only, no gate: clause split quality, ingestion seconds per page, similarity
+  # range; review minutes per page needs a person and is not measured

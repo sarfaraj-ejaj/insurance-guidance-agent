@@ -18,7 +18,13 @@ from guidance_domain import ChecklistItem, ClaimType
 from guidance_reasoning import ClaimDates
 
 if TYPE_CHECKING:  # types only: importing the flow at runtime stays inside the builders below
-    from guidance_orchestration.claims import ClaimPlanResult
+    from guidance_orchestration.claim_library import (
+        RegulationReader,
+        RegulationRetriever,
+        RegulationSources,
+    )
+    from guidance_orchestration.claims import ClaimPlanResult, Reselection
+    from guidance_reasoning import RenderedItem
 
 Row = dict[str, Any]
 Rows = list[Row]  # DocumentsLike has a `list` method that shadows the builtin
@@ -107,7 +113,12 @@ class GenerateFn(Protocol):
 
 ItemRowsFn = Callable[..., list[dict[str, Any]]]
 CaseRowFn = Callable[..., dict[str, Any]]
-ItemFromRowFn = Callable[[Mapping[str, Any]], ChecklistItem]
+ItemFromRowFn = Callable[..., ChecklistItem]
+RenderFn = Callable[..., "RenderedItem"]
+ReselectFn = Callable[..., Awaitable["Reselection"]]
+LoadSourcesFn = Callable[
+    [Sequence[Mapping[str, Any]], "RegulationReader"], Awaitable["RegulationSources"]
+]
 ScanNoticesFn = Callable[[Sequence[ChecklistItem], Sequence[Mapping[str, Any]]], list[str]]
 RecomputeFn = Callable[
     [Mapping[str, Mapping[str, object] | None], ClaimDates], dict[str, date | None]
@@ -123,18 +134,35 @@ class Mappers:
     recompute: RecomputeFn
     item_from_row: ItemFromRowFn
     scan_notices: ScanNoticesFn
+    load_sources: LoadSourcesFn
+    render: RenderFn  # ``render_claim_item``: adds the version label of a cited regulation
+    today: Callable[[], date]  # India's calendar date
+    reselect: ReselectFn  # regulation items again, after the case dates changed
 
 
 def load_mappers() -> Mappers:
+    from guidance_orchestration.claim_library import load_regulation_sources, render_claim_item
     from guidance_orchestration.claims import (
         case_row,
         claim_scan_notices,
         item_from_row,
         item_rows,
         recompute_due_dates,
+        reselect_regulation,
     )
+    from guidance_orchestration.public_library import india_today
 
-    return Mappers(item_rows, case_row, recompute_due_dates, item_from_row, claim_scan_notices)
+    return Mappers(
+        item_rows,
+        case_row,
+        recompute_due_dates,
+        item_from_row,
+        claim_scan_notices,
+        load_regulation_sources,
+        render_claim_item,
+        india_today,
+        reselect_regulation,
+    )
 
 
 @dataclass
@@ -148,27 +176,40 @@ class ClaimRuntime:
     gate: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(1))
     # Background generations, held so they are not garbage collected before they finish.
     tasks: set["asyncio.Task[None]"] = field(default_factory=set)
+    # Reads published passages for stored ``regulation_says`` items.
+    regulation: "RegulationReader | None" = None
+    # Searches the library when a case's dates change; None drops the cited regulation.
+    library: "RegulationRetriever | None" = None
+    # Library notices of a plan ("I need the date of the event ..."). The store does not keep
+    # them, so they are held per case in this process only.
+    notices: dict[str, list[str]] = field(default_factory=dict)
 
 
 def build_runtime() -> ClaimRuntime:
     """Real wiring (app role engine, local gateway). Imports the flow only when called."""
     from guidance_db import PgClaimStore, PgDocumentStore, PgPrivatePassageStore
+    from guidance_db.regulation_store import PgRegulationStore
     from guidance_db.session import get_engine
     from guidance_llm import create_gateway
     from guidance_orchestration.budget import CLAIM_BUDGET_S
     from guidance_orchestration.cache import process_candidate_cache, process_embedding_cache
-    from guidance_orchestration.claim_adapters import build_knowledge_retriever
+    from guidance_orchestration.claim_adapters import (
+        build_knowledge_retriever,
+        build_regulation_retriever,
+    )
     from guidance_orchestration.claims import ClaimDeps, generate_claim_plan
     from guidance_orchestration.private_adapters import PgPrivateRetriever
 
     engine = get_engine()  # app role, never the owner
     gateway = create_gateway()
+    library = build_regulation_retriever()
     deps = ClaimDeps(
         gateway=gateway,
         retriever=PgPrivateRetriever(
             PgPrivatePassageStore(engine), gateway, embedding_cache=process_embedding_cache()
         ),
         knowledge=build_knowledge_retriever(),
+        regulation=library,
         clock=lambda: datetime.now(UTC),
         budget_s=CLAIM_BUDGET_S,
         cache=process_candidate_cache(),
@@ -193,4 +234,10 @@ def build_runtime() -> ClaimRuntime:
             on_progress=on_progress,
         )
 
-    return ClaimRuntime(PgClaimStore(engine), PgDocumentStore(engine), generate)
+    return ClaimRuntime(
+        PgClaimStore(engine),
+        PgDocumentStore(engine),
+        generate,
+        regulation=PgRegulationStore(engine),
+        library=library,
+    )

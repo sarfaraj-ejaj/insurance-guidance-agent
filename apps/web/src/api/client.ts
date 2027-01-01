@@ -11,13 +11,17 @@ export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export type QueryValue = string | number | boolean | undefined;
 export type ApiOptions = { json?: unknown; body?: File; signal?: AbortSignal; query?: Record<string, QueryValue> };
 
-export type ClientConfig = { fetch?: Fetch; onUnauthenticated?: () => void };
+/** `prefix` is the API the client may call: the customer apps, or (staff bundle) the library app. */
+export type ClientConfig = { fetch?: Fetch; onUnauthenticated?: () => void; prefix?: "/v1/" | "/library/" };
 
 const CSRF_HEADER = "X-Requested-With";
 const CSRF_VALUE = "guidance";
 
-function buildUrl(path: string, query?: Record<string, QueryValue>): string {
-  if (!/^\/v1\/[A-Za-z0-9_\-/]*$/.test(path)) throw new Error("api: path must be an /v1/ route on this origin");
+// Library ids hold dots; a "." or ".." segment is still refused.
+const PATHS = { "/v1/": /^\/v1\/[A-Za-z0-9_\-/]*$/, "/library/": /^\/library\/(?!(?:.*\/)?\.{1,2}(?:\/|$))[A-Za-z0-9_\-./]*$/ };
+
+function buildUrl(prefix: "/v1/" | "/library/", path: string, query?: Record<string, QueryValue>): string {
+  if (!PATHS[prefix].test(path)) throw new Error(`api: path must be an ${prefix} route on this origin`);
   const pairs = Object.entries(query ?? {}).filter((e): e is [string, string | number | boolean] => e[1] !== undefined);
   if (pairs.length === 0) return path;
   const qs = new URLSearchParams(pairs.map(([k, v]) => [k, String(v)]));
@@ -60,7 +64,7 @@ export function createClient(config: ClientConfig = {}) {
   const doFetch: Fetch = config.fetch ?? ((url, init) => globalThis.fetch(url, init));
 
   async function send(method: Method, path: string, opts: ApiOptions, accept: string): Promise<Response> {
-    const url = buildUrl(path, opts.query);
+    const url = buildUrl(config.prefix ?? "/v1/", path, opts.query);
     const headers = new Headers({ Accept: accept });
     if (method !== "GET") headers.set(CSRF_HEADER, CSRF_VALUE);
     const init: RequestInit = { method, headers, credentials: "same-origin", cache: "no-store" };

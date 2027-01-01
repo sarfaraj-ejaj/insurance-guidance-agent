@@ -19,6 +19,7 @@ MAX_LOW_WORD_SHARE = 0.3
 MAX_OTHER_SCRIPT_SHARE = 0.3
 SCRIPT_CHECK_CONFIDENCE = 60.0  # below this, ask the engine which script the page is in
 MIN_SCRIPT_CONFIDENCE = 2.0
+MAX_DEVANAGARI_SHARE = 0.5  # "mostly Devanagari": such a library page cannot be published
 
 _LAPLACIAN = ImageFilter.Kernel((3, 3), [0, 1, 0, 1, -4, 1, 0, 1, 0], scale=1, offset=128)
 
@@ -67,6 +68,18 @@ def _other_script_share(words: list[Word]) -> float:
     letters = [c for w in words for c in w.text if unicodedata.category(c)[0] in "LM"]
     other = sum(not unicodedata.name(c, "").startswith("LATIN") for c in letters)
     return other / len(letters) if letters else 0.0
+
+
+def devanagari_share(text: str) -> float:
+    """Devanagari letters and marks as a share of all letters and marks; 0 if there are none."""
+    letters = [c for c in text if unicodedata.category(c)[0] in "LM"]
+    found = sum(unicodedata.name(c, "").startswith("DEVANAGARI") for c in letters)
+    return found / len(letters) if letters else 0.0
+
+
+def mostly_devanagari(text: str) -> bool:
+    """Only sees what was extracted: a page OCR marked ``unsupported_script`` has no text."""
+    return devanagari_share(text) > MAX_DEVANAGARI_SHARE
 
 
 def judge(

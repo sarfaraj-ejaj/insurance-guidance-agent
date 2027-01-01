@@ -85,6 +85,26 @@ class PageQuality(StrEnum):
     unreadable = "unreadable"
 
 
+class VersionState(StrEnum):
+    """Where one version of a library document is in preparation and two-person review."""
+
+    draft = "draft"
+    processing = "processing"
+    in_preparation = "in_preparation"
+    submitted = "submitted"
+    returned = "returned"
+    approved = "approved"
+    superseded = "superseded"
+    withdrawn = "withdrawn"
+
+
+class TemporalBasis(StrEnum):
+    """Which date picks the version of a document: the claim's event date, or today."""
+
+    event_date = "event_date"
+    current = "current"
+
+
 class FieldAction(StrEnum):
     """What the user did with a field. ``rejected``: not my value, and I cannot give one."""
 
@@ -166,6 +186,14 @@ class Citation(BaseModel):
     quote: str
     passage_id: str | None = None
     read_by: TextSource = TextSource.text_layer
+    # Library citations only; None means not known.
+    publisher: str | None = None
+    reference_no: str | None = None
+    issued_on: date | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None  # exclusive
+    clause_ref: str | None = None
+    source_url: str | None = None
 
 
 class Passage(BaseModel):
@@ -185,6 +213,15 @@ class Passage(BaseModel):
     score: float | None = None
     text_source: TextSource = TextSource.text_layer
     quality: PageQuality = PageQuality.good
+    page: int | None = None
+    # Library passages only; None means not known.
+    publisher: str | None = None
+    reference_no: str | None = None
+    issued_on: date | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None  # exclusive
+    clause_ref: str | None = None
+    source_url: str | None = None
 
 
 class ClaimType(StrEnum):
@@ -243,8 +280,19 @@ class ChecklistItem(BaseModel):
         elif self.basis is Basis.general_information:
             if cite is None or not cite.passage_id or not cite.version:
                 raise ValueError("general_information needs a citation with passage id and version")
+        elif self.basis is Basis.regulation_says:
+            if (
+                cite is None
+                or cite.source_type is not SourceType.regulation
+                or not cite.quote.strip()
+                or not cite.passage_id
+                or not cite.version
+            ):
+                raise ValueError(
+                    "regulation_says needs a regulation citation with quote, passage id and version"
+                )
         else:
-            raise ValueError("basis must be policy_says or general_information")
+            raise ValueError("basis must be policy_says, regulation_says or general_information")
         if self.due_date is not None and self.basis is not Basis.policy_says:
             raise ValueError("due_date is only allowed with policy_says")
         return self

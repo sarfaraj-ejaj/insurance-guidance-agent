@@ -8,7 +8,7 @@ Read `docs/SLICE-0.md` (current contract) and `docs/adr/0001-project-structure.m
 2. **Only `libs/llm_gateway` talks to models.** No other package imports a model SDK or calls Ollama/HTTP model endpoints.
 3. **Only `libs/db` talks to the database.** Private tables carry `owner_user_id` and use row level security.
 4. **Apps are thin:** validate input, call one lib function, return the result.
-5. **Fake data only.** No real documents, personal data, API keys or secrets in files, tests, logs or fixtures.
+5. **Fake data only.** No personal data, real user documents, API keys or secrets anywhere. Published regulatory documents may be loaded into the library of a running system from a folder outside the repository (`GUIDANCE_LIBRARY_DIR`); they are never committed, and never copied into tests, fixtures, logs or eval datasets.
 6. **Never guess in code that touches coverage:** unknown -> `None` / "cannot determine", never an invented value.
 7. **No document text in logs or traces.** Log IDs and versions only.
 8. **Local models only for now.** Hosted models are undecided; do not add a hosted provider.

@@ -16,8 +16,10 @@ from guidance_db.knowledge_store import (
 from guidance_db.session import make_engine, session_scope
 from guidance_db.urls import (
     derive_auth_url,
+    derive_library_url,
     get_app_database_url,
     get_auth_database_url,
+    get_library_database_url,
     get_public_database_url,
     get_worker_database_url,
 )
@@ -43,6 +45,18 @@ if TYPE_CHECKING:
         VersionConflict,
         worker_engine,
     )
+
+if TYPE_CHECKING:
+    from guidance_db.library_store import (
+        LibraryError,
+        PgLibraryJobQueue,
+        PgLibraryStore,
+        PgStaffStore,
+        create_staff_user,
+        disable_staff_user,
+        library_engine,
+    )
+    from guidance_db.regulation_store import PgRegulationStore
 
 _LAZY: dict[str, str] = {
     **dict.fromkeys(
@@ -74,6 +88,21 @@ _LAZY: dict[str, str] = {
 }
 
 
+_LAZY |= dict.fromkeys(
+    (
+        "LibraryError",
+        "PgLibraryJobQueue",
+        "PgLibraryStore",
+        "PgStaffStore",
+        "create_staff_user",
+        "disable_staff_user",
+        "library_engine",
+    ),
+    "guidance_db.library_store",
+)
+_LAZY["PgRegulationStore"] = "guidance_db.regulation_store"
+
+
 def __getattr__(name: str) -> Any:
     module = _LAZY.get(name)
     if module is None:
@@ -84,6 +113,16 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "LibraryError",
+    "PgLibraryJobQueue",
+    "PgLibraryStore",
+    "PgRegulationStore",
+    "PgStaffStore",
+    "create_staff_user",
+    "derive_library_url",
+    "disable_staff_user",
+    "get_library_database_url",
+    "library_engine",
     "ClaimLimitExceeded",
     "JobAlreadyOpen",
     "PgAuthStore",

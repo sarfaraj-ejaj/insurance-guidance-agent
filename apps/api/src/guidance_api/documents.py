@@ -30,7 +30,6 @@ from guidance_documents import (
     DocStatus,
     LocalBlobStore,
     UploadLimits,
-    UploadRejected,
     validate_upload,
 )
 from pydantic import BaseModel
@@ -45,6 +44,7 @@ from guidance_api.field_values import (
     checked_value,
     field_out,
 )
+from guidance_api.upload import read_body
 
 log = get_logger("guidance_api")
 
@@ -209,22 +209,6 @@ def _check_id(doc_id: str) -> None:
         raise _not_found()
 
 
-async def _read_body(request: Request, max_bytes: int) -> bytes:
-    """Stream the body, stopping at ``max_bytes + 1`` so oversize never buffers unbounded."""
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > max_bytes:
-        raise UploadRejected("too_large")
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        remaining = max_bytes + 1 - total
-        chunks.append(chunk[:remaining])
-        total += min(len(chunk), remaining)
-        if total > max_bytes:
-            break
-    return b"".join(chunks)
-
-
 def _declared_type(request: Request) -> str | None:
     value = request.headers.get("content-type")
     if value is None or value.split(";", 1)[0].strip().lower() == "application/octet-stream":
@@ -239,7 +223,7 @@ router = APIRouter()
 async def upload_document(
     request: Request, kind: DocKind, user_id: UserId, deps: Deps
 ) -> DocumentCreated:
-    data = await _read_body(request, deps.limits.max_bytes)
+    data = await read_body(request, deps.limits.max_bytes)
     validated = validate_upload(data, _declared_type(request), deps.limits)  # UploadRejected: 422
     blob_key = await asyncio.to_thread(deps.blobs.put, data)
     doc_id: str | None = None

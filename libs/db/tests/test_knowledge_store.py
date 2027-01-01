@@ -140,7 +140,10 @@ def test_public_role_is_select_only(engines: tuple[Engine, Engine]) -> None:
                 "WHERE grantee = 'guidance_public' AND table_schema = 'public'"
             )
         ).all()
-    assert {(g[0], g[1]) for g in grants} == {("knowledge_passage", "SELECT")}
+    assert {(g[0], g[1]) for g in grants} == {
+        ("knowledge_passage", "SELECT"),
+        ("regulation_passage", "SELECT"),  # published, not withdrawn (0008)
+    }
 
 
 def test_public_role_flags(engines: tuple[Engine, Engine]) -> None:

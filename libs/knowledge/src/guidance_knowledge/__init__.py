@@ -7,6 +7,12 @@ from guidance_knowledge.ingest import (
     PassageStore,
     ingest,
 )
+from guidance_knowledge.regulation import (
+    RegClause,
+    content_hash_version,
+    regulation_passage_ids,
+    segment_regulation,
+)
 from guidance_knowledge.sources import SourceDoc, SourceError, load_sources, parse_source
 
 __all__ = [
@@ -16,10 +22,14 @@ __all__ = [
     "IngestReport",
     "PassageRow",
     "PassageStore",
+    "RegClause",
     "SourceDoc",
     "SourceError",
     "chunk",
+    "content_hash_version",
     "ingest",
     "load_sources",
     "parse_source",
+    "regulation_passage_ids",
+    "segment_regulation",
 ]

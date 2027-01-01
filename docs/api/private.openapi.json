@@ -420,6 +420,17 @@
             ],
             "title": "Bbox"
           },
+          "clause_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clause Ref"
+          },
           "document_id": {
             "anyOf": [
               {
@@ -431,9 +442,45 @@
             ],
             "title": "Document Id"
           },
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "effective_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective To"
+          },
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "issued_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued On"
           },
           "page": {
             "anyOf": [
@@ -457,6 +504,17 @@
             ],
             "title": "Passage Id"
           },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
           "quote": {
             "title": "Quote",
             "type": "string"
@@ -465,8 +523,30 @@
             "$ref": "#/components/schemas/TextSource",
             "default": "text_layer"
           },
+          "reference_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference No"
+          },
           "source_type": {
             "$ref": "#/components/schemas/SourceType"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
           },
           "version": {
             "anyOf": [
@@ -490,6 +570,17 @@
       },
       "CitationOut": {
         "properties": {
+          "clause_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clause Ref"
+          },
           "document_id": {
             "anyOf": [
               {
@@ -500,6 +591,42 @@
               }
             ],
             "title": "Document Id"
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "effective_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective To"
+          },
+          "issued_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issued On"
           },
           "page": {
             "anyOf": [
@@ -523,6 +650,17 @@
             ],
             "title": "Passage Id"
           },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
           "quote": {
             "title": "Quote",
             "type": "string"
@@ -530,13 +668,36 @@
           "read_by": {
             "$ref": "#/components/schemas/TextSource"
           },
+          "reference_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference No"
+          },
           "source": {
             "enum": [
               "your_document",
-              "general_information"
+              "general_information",
+              "regulation"
             ],
             "title": "Source",
             "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
           },
           "version": {
             "anyOf": [
@@ -1271,6 +1432,17 @@
           },
           "state": {
             "$ref": "#/components/schemas/ItemState"
+          },
+          "version_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Note"
           }
         },
         "required": [
@@ -2425,7 +2597,7 @@
         "summary": "Get Claim"
       },
       "patch": {
-        "description": "New dates; due dates are recomputed from the stored rules. No model call.",
+        "description": "New dates; due dates are recomputed from the stored rules and cited regulation is\nchosen again for them. No model call.",
         "operationId": "update_dates_v1_private_claims__case_id__patch",
         "parameters": [
           {

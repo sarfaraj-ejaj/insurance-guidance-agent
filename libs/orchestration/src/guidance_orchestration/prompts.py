@@ -10,7 +10,7 @@ from typing import Any
 PROMPT_DIR_ENV = "GUIDANCE_PROMPTS_DIR"
 PROMPT_SET = "public_chat"
 CURRENT_VERSIONS: dict[str, str] = {
-    "classify": "v3",
+    "classify": "v4",
     "rewrite": "v1",
     "compose": "v1",
     "classify_rewrite": "v1",  # Slice 7: intent and search query in one call (private flow)

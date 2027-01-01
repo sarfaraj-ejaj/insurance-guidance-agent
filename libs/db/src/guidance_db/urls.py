@@ -71,3 +71,21 @@ def get_worker_database_url() -> str:
     if explicit:
         return explicit
     return derive_worker_url(get_settings().database_url)
+
+
+LIBRARY_ROLE = "guidance_library"
+LIBRARY_PASSWORD = "guidance_library"  # local development only  # noqa: S105
+
+
+def derive_library_url(owner_url: str) -> str:
+    """Same server and database as the owner URL, but the library (staff) role."""
+    url = make_url(owner_url).set(username=LIBRARY_ROLE, password=LIBRARY_PASSWORD)
+    return url.render_as_string(hide_password=False)
+
+
+def get_library_database_url() -> str:
+    """URL the library app connects with (staging tables are read; writes are functions)."""
+    explicit = os.environ.get("GUIDANCE_LIBRARY_DATABASE_URL")
+    if explicit:
+        return explicit
+    return derive_library_url(get_settings().database_url)

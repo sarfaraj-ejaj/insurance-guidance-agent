@@ -1,6 +1,7 @@
 """Entry point of the limited parsing process (see ``isolation``). Never calls a model.
 
-stdin: pickled ``(sys.path, job_dir, budget_s)`` then ``(parse, ocr, data, content_type)``, both
+stdin: pickled ``(sys.path, job_dir, budget_s)`` then ``(parse, ocr, data,
+content_type, limits)``, both
 from the parent. stdout and stderr are discarded; the answer goes to a JSON file in ``job_dir``.
 Only error class names leave this process, never messages.
 """
@@ -12,7 +13,7 @@ import pickle
 import resource
 import signal
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -69,14 +70,18 @@ def _apply_limits(budget_s: float) -> None:
 def _run(request: Any, job_dir: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"kind": "error", "pages": None}
     try:
-        parse, ocr, data, content_type = request.load()
+        parse, ocr, data, content_type, limits = request.load()
         engine = ocr or TesseractOcr(temp_dir=str(job_dir))
         if parse is None:
             marked = _Marked(engine, job_dir / isolation.OCR_MARKER)
-            doc = extract_text(data, content_type, ocr=marked)
+            doc = extract_text(data, content_type, ocr=marked, limits=limits)
         else:
             doc = parse(data, content_type)
-        doc, truncated = isolation.bound(doc)
+        if limits is None:
+            doc, truncated = isolation.bound(doc)
+        else:
+            doc, truncated = isolation.bound(doc, limits.max_pages, limits.max_chars)
+            doc = ExtractedDocument([replace(p, words=()) for p in doc.pages])
         version = getattr(engine, "version", None)
         if version and any(p.source is TextSource.ocr for p in doc.pages):
             with contextlib.suppress(Exception):

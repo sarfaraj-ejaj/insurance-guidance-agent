@@ -177,6 +177,7 @@ dependencies = [
     { name = "guidance-db" },
     { name = "guidance-documents" },
     { name = "guidance-domain" },
+    { name = "guidance-ingestion" },
     { name = "guidance-llm" },
     { name = "guidance-orchestration" },
     { name = "guidance-reasoning" },
@@ -192,6 +193,7 @@ requires-dist = [
     { name = "guidance-db", editable = "libs/db" },
     { name = "guidance-documents", editable = "libs/documents" },
     { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-ingestion", editable = "libs/ingestion" },
     { name = "guidance-llm", editable = "libs/llm_gateway" },
     { name = "guidance-orchestration", editable = "libs/orchestration" },
     { name = "guidance-reasoning", editable = "libs/reasoning" },
@@ -398,9 +400,12 @@ name = "guidance-orchestration"
 version = "0.0.0"
 source = { editable = "libs/orchestration" }
 dependencies = [
+    { name = "guidance-auth" },
     { name = "guidance-core" },
     { name = "guidance-db" },
     { name = "guidance-domain" },
+    { name = "guidance-ingestion" },
+    { name = "guidance-knowledge" },
     { name = "guidance-llm" },
     { name = "guidance-reasoning" },
     { name = "guidance-retrieval" },
@@ -409,9 +414,12 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "guidance-auth", editable = "libs/auth" },
     { name = "guidance-core", editable = "libs/core" },
     { name = "guidance-db", editable = "libs/db" },
     { name = "guidance-domain", editable = "libs/domain" },
+    { name = "guidance-ingestion", editable = "libs/ingestion" },
+    { name = "guidance-knowledge", editable = "libs/knowledge" },
     { name = "guidance-llm", editable = "libs/llm_gateway" },
     { name = "guidance-reasoning", editable = "libs/reasoning" },
     { name = "guidance-retrieval", editable = "libs/retrieval" },
@@ -478,6 +486,7 @@ dependencies = [
     { name = "guidance-domain" },
     { name = "guidance-ingestion" },
     { name = "guidance-llm" },
+    { name = "guidance-orchestration" },
 ]
 
 [package.dev-dependencies]
@@ -493,6 +502,7 @@ requires-dist = [
     { name = "guidance-domain", editable = "libs/domain" },
     { name = "guidance-ingestion", editable = "libs/ingestion" },
     { name = "guidance-llm", editable = "libs/llm_gateway" },
+    { name = "guidance-orchestration", editable = "libs/orchestration" },
 ]
 
 [package.metadata.requires-dev]

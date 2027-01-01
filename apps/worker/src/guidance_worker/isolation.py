@@ -17,6 +17,7 @@ Limits:
 - ``DOCUMENT_BUDGET_S`` (10 min): the whole document, once the OCR engine has been called. It must
   stay well below the queue's stale-job reclaim time (20 min).
 - ``MAX_PAGES`` / ``MAX_TOTAL_CHARS``: pages and characters kept.
+- Library jobs pass their own ``limits`` and a 60 minute budget (``library``).
 - ``MEMORY_LIMIT_BYTES`` (1.5 GiB address space), ``MAX_FILE_BYTES`` (64 MiB per file written),
   ``MAX_OPEN_FILES`` (128), CPU seconds equal to the document budget, no core dumps.
 
@@ -40,7 +41,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from guidance_domain import PageQuality, TextSource
-from guidance_ingestion import ExtractedDocument, OcrEngine, PageText, Word
+from guidance_ingestion import ExtractedDocument, ExtractLimits, OcrEngine, PageText, Word
 
 MAX_PAGES = 40
 MAX_TOTAL_CHARS = 400_000
@@ -50,6 +51,7 @@ MEMORY_LIMIT_BYTES = 1_536 * 1024 * 1024
 MAX_FILE_BYTES = 64 * 1024 * 1024  # a page PNG can be about 12 MB
 MAX_OPEN_FILES = 128
 JOB_DIR_PREFIX = "guidance-job-"
+LIBRARY_JOB_DIR_PREFIX = f"{JOB_DIR_PREFIX}lib-"  # these jobs run much longer
 RESULT_NAME = "result.json"
 OCR_MARKER = "ocr-started"
 
@@ -70,13 +72,15 @@ class ParseOutcome:
     engine: str | None = None
 
 
-def bound(doc: ExtractedDocument) -> tuple[ExtractedDocument, bool]:
+def bound(
+    doc: ExtractedDocument, max_pages: int = MAX_PAGES, max_chars: int = MAX_TOTAL_CHARS
+) -> tuple[ExtractedDocument, bool]:
     """Apply the page and character caps; returns (bounded document, truncated?)."""
     pages: list[PageText] = []
     used = 0
-    truncated = len(doc.pages) > MAX_PAGES
-    for page in doc.pages[:MAX_PAGES]:
-        room = MAX_TOTAL_CHARS - used
+    truncated = len(doc.pages) > max_pages
+    for page in doc.pages[:max_pages]:
+        room = max_chars - used
         if room <= 0:
             truncated = True
             break
@@ -164,16 +168,21 @@ def parse_isolated(
     parse: ParseFn | None = None,
     ocr: OcrEngine | None = None,
     temp_root: str | None = None,
+    limits: ExtractLimits | None = None,
 ) -> ParseOutcome:
     """Blocking; call from a thread.
 
     Without ``parse``, the child runs ``extract_text`` with ``ocr`` (default: ``TesseractOcr``
     writing inside the job directory). ``parse`` and ``ocr`` must be picklable.
+
+    ``limits`` marks a library job: they replace ``MAX_PAGES`` / ``MAX_TOTAL_CHARS`` and word
+    boxes are not sent back (nothing uses them, and 300 scanned pages would fill the result).
     """
-    job_dir = tempfile.mkdtemp(prefix=JOB_DIR_PREFIX, dir=temp_root)  # mode 0700
+    prefix = JOB_DIR_PREFIX if limits is None else LIBRARY_JOB_DIR_PREFIX
+    job_dir = tempfile.mkdtemp(prefix=prefix, dir=temp_root)  # mode 0700
     try:
         payload = pickle.dumps((sys.path, job_dir, budget_s)) + pickle.dumps(
-            (parse, ocr, data, content_type)
+            (parse, ocr, data, content_type, limits)
         )
         proc = subprocess.Popen(  # noqa: S603 - fixed arguments
             [sys.executable, "-I", "-m", "guidance_worker.child"],

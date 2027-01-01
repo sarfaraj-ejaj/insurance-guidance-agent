@@ -9,6 +9,7 @@ dependencies = [
   "guidance-db",
   "guidance-documents",
   "guidance-domain",
+  "guidance-ingestion",
   "guidance-llm",
   "guidance-orchestration",
   "guidance-reasoning",
@@ -30,6 +31,7 @@ guidance-core = { workspace = true }
 guidance-db = { workspace = true }
 guidance-documents = { workspace = true }
 guidance-domain = { workspace = true }
+guidance-ingestion = { workspace = true }
 guidance-llm = { workspace = true }
 guidance-orchestration = { workspace = true }
 guidance-reasoning = { workspace = true }

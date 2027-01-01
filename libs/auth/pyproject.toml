@@ -1,7 +1,7 @@
 [project]
 name = "guidance-auth"
 version = "0.0.0"
-description = "Pure OTP login logic: phone normalisation, code and token hashing, rate-limit and session decisions, OTP sender interface"
+description = "Pure login logic: customer OTP (phone, codes, limits, sessions, sender) and staff password + TOTP"
 requires-python = ">=3.12"
 dependencies = ["guidance-core"]
 

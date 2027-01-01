@@ -5,8 +5,10 @@ prompt versions only.
 """
 
 import time
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Protocol
 
 from guidance_core import get_logger, new_id
@@ -23,6 +25,7 @@ from guidance_domain import (
     Support,
 )
 from guidance_llm import GatewayBusy, GatewayError, Message, ModelGateway, Task
+from guidance_reasoning import NO_VERSION_FOR_DATE, UNCLEAR_QUESTION_DATE, question_as_of
 from guidance_retrieval import Filters
 from guidance_safety import (
     Violation,
@@ -35,6 +38,15 @@ from pydantic import ValidationError
 
 from guidance_orchestration.budget import CALL_CEILING_S, Deadline, call_kwargs
 from guidance_orchestration.prompts import Prompt, load_prompt
+from guidance_orchestration.public_library import (
+    Usable,
+    check_answer_against_library,
+    india_today,
+    is_library,
+    library_applies_today,
+    usable_passages,
+    without_library,
+)
 from guidance_orchestration.relevance import passages_support_question
 
 log = get_logger("guidance_orchestration")
@@ -188,6 +200,8 @@ def _passages_block(passages: list[Passage]) -> str:
     parts = []
     for p in passages:
         head = f"[passage_id: {p.id}] {p.title}" + (f" / {p.section}" if p.section else "")
+        if is_library(p):
+            head += " (regulatory text)"
         parts.append(f"{head}\n{p.text}")
     return "\n\n".join(parts)
 
@@ -215,19 +229,11 @@ def build_answer(data: dict[str, Any], passages: list[Passage], question_id: str
         assert isinstance(text, str) and isinstance(pid, str) and isinstance(quote, str)
         passage = by_id.get(pid)
         cid = new_id("cit")
-        citations.append(
-            Citation(
-                id=cid,
-                source_type=passage.source_type if passage else _unknown_source_type(passages),
-                document_id=passage.source_id if passage else None,
-                version=passage.version if passage else None,
-                quote=quote.strip(),
-                passage_id=pid,
-            )
-        )
-        claims.append(
-            AnswerClaim(text=text.strip(), basis=Basis.general_information, citation_ids=[cid])
-        )
+        citations.append(_citation(cid, pid, quote.strip(), passage, passages))
+        basis = Basis.general_information
+        if passage is not None and is_library(passage):
+            basis = Basis.regulation_says
+        claims.append(AnswerClaim(text=text.strip(), basis=basis, citation_ids=[cid]))
     try:
         return Answer(
             answer_id=new_id("ans"),
@@ -246,16 +252,73 @@ def build_answer(data: dict[str, Any], passages: list[Passage], question_id: str
         return None
 
 
+def _citation(
+    cid: str, pid: str, quote: str, passage: Passage | None, passages: list[Passage]
+) -> Citation:
+    if passage is not None and is_library(passage):
+        return Citation(
+            id=cid,
+            source_type=passage.source_type,
+            # no document_id: that means the user's own document
+            version=passage.version,
+            page=passage.page,
+            quote=quote,
+            passage_id=pid,
+            read_by=passage.text_source,
+            publisher=passage.publisher,
+            reference_no=passage.reference_no,
+            issued_on=passage.issued_on,
+            effective_from=passage.effective_from,
+            effective_to=passage.effective_to,
+            clause_ref=passage.clause_ref,
+            source_url=passage.source_url,
+        )
+    return Citation(
+        id=cid,
+        source_type=passage.source_type if passage else _unknown_source_type(passages),
+        document_id=passage.source_id if passage else None,
+        version=passage.version if passage else None,
+        quote=quote,
+        passage_id=pid,
+    )
+
+
 def _unknown_source_type(passages: list[Passage]) -> Any:
     # The citation is invalid anyway (check_answer flags the unknown passage id).
     return passages[0].source_type
 
 
+@lru_cache
+def _regulation_prompt() -> Prompt:
+    """Compose instructions used when a regulation passage is offered; same reply schema."""
+    for parent in Path(__file__).resolve().parents:
+        path = parent / "prompts" / "library" / "compose_regulation.v1.md"
+        if path.is_file():
+            return replace(
+                load_prompt("compose"),
+                name="compose_regulation",
+                text=path.read_text(encoding="utf-8").strip(),
+            )
+    raise FileNotFoundError("prompts/library/compose_regulation.v1.md not found")
+
+
 async def _compose(
-    run: _Run, gateway: ModelGateway, question: str, passages: list[Passage], request_id: str
-) -> Answer | None | str:
-    """Compose with one retry. Returns an Answer, ``"not_answerable"`` or ``None`` (give up)."""
-    prompt = load_prompt("compose")
+    run: _Run,
+    gateway: ModelGateway,
+    question: str,
+    usable: Usable,
+    request_id: str,
+    *,
+    as_of: date,
+    today: date,
+) -> tuple[Answer, str | None] | str | None:
+    """Compose with one retry.
+
+    Returns (answer, version label), ``"not_answerable"`` or ``None`` (give up).
+    """
+    passages = usable.passages
+    library = any(is_library(p) for p in passages)
+    prompt = _regulation_prompt() if library else load_prompt("compose")
     user = f"{_question_block(question)}\n\nPassages:\n{_passages_block(passages)}"
     extra = ""
     for attempt in (1, 2):
@@ -274,9 +337,14 @@ async def _compose(
                 problems = ["schema_invalid"]
             else:
                 violations: list[Violation] = check_answer(answer, passages)
-                if not violations:
-                    return answer
-                problems = sorted({v.code for v in violations})
+                if violations:
+                    problems = sorted({v.code for v in violations})
+                else:
+                    checked = check_answer_against_library(answer, usable, as_of=as_of, today=today)
+                    if checked.answer is not None:
+                        run.violation_codes = checked.codes  # claims dropped, if any
+                        return checked.answer, checked.note
+                    problems = checked.codes
         run.violation_codes = problems
         extra = (
             "Your previous reply was rejected for: "
@@ -307,16 +375,16 @@ async def _classify(
 
 
 async def _retrieve(
-    retriever: SearchRetriever, question: str, query: str
+    retriever: SearchRetriever, question: str, query: str, filters: Filters | None
 ) -> tuple[list[Passage], float | None]:
     """Passages for the rewritten query, plus the best raw similarity if the retriever has it."""
     detailed = getattr(retriever, "search_detailed", None)
     if detailed is None:
-        return await retriever.search(query, filters=None, k=RETRIEVE_K), None
-    main = await detailed(query, filters=None, k=RETRIEVE_K)
+        return await retriever.search(query, filters=filters, k=RETRIEVE_K), None
+    main = await detailed(query, filters=filters, k=RETRIEVE_K)
     sims = [main.top_similarity]
     if question != query:
-        sims.append((await detailed(question, filters=None, k=1)).top_similarity)
+        sims.append((await detailed(question, filters=filters, k=1)).top_similarity)
     known = [s for s in sims if s is not None]
     return main.passages, (max(known) if known else None)
 
@@ -328,8 +396,10 @@ async def answer_public_question(
     gateway: ModelGateway,
     retriever: SearchRetriever,
     request_id: str,
+    today: date | None = None,
 ) -> PublicChatResult:
     run = _Run(request_id)
+    today = today or india_today()
     masked = mask_identifiers(question).text  # the only text that goes any further
 
     intent: Intent | str | None = rule_intent(masked, signed_in)
@@ -364,9 +434,32 @@ async def answer_public_question(
         query = masked  # fall back to the masked question itself
     query = query.strip()[:MAX_QUERY_CHARS]
 
+    # The date picks the version of any published regulation. None: unclear, so none is used.
+    # (Filters.as_of None means today, so the unclear case must not be passed there.)
+    as_of = question_as_of(masked, today)
+    filters: Filters | None = None
+    if as_of is None:
+        filters = without_library()
+    elif as_of != today:
+        filters = Filters(as_of=as_of)
+
     start = time.perf_counter()
     try:
-        passages, similarity = await _retrieve(retriever, masked, query)
+        if as_of is None and await library_applies_today(retriever, query, today):
+            return run.done(Behaviour.ask_clarification, UNCLEAR_QUESTION_DATE)
+        passages, similarity = await _retrieve(retriever, masked, query, filters)
+        usable = await usable_passages(
+            retriever, query, passages, as_of=as_of or today, today=today
+        )
+        passages = usable.passages
+        if (
+            as_of is not None
+            and as_of != today
+            and not any(is_library(p) for p in passages)
+            and await library_applies_today(retriever, query, today)
+        ):
+            # The library covers this today but not on that date: never use today's text.
+            return run.done(Behaviour.abstain, NO_VERSION_FOR_DATE)
     except Exception as exc:  # retrieval backend down: abstain, never guess
         log.warning("retrieval_failure", extra={"error": type(exc).__name__})
         return run.done(Behaviour.abstain, ABSTAIN_MESSAGE)
@@ -385,7 +478,11 @@ async def answer_public_question(
         run.violation_codes = ["line_of_business_mismatch"]
         return run.done(Behaviour.abstain, ABSTAIN_MESSAGE)
 
-    result = await _compose(run, gateway, masked, passages, request_id)
-    if isinstance(result, Answer):
-        return run.done(Behaviour.answer, ANSWER_MESSAGE, result)
+    result = await _compose(
+        run, gateway, masked, usable, request_id, as_of=as_of or today, today=today
+    )
+    if isinstance(result, tuple):
+        answer, note = result
+        message = f"{ANSWER_MESSAGE} {note}" if note else ANSWER_MESSAGE
+        return run.done(Behaviour.answer, message, answer)
     return run.done(Behaviour.abstain, ABSTAIN_MESSAGE)

@@ -191,3 +191,28 @@ def test_definitional_questions_never_need_clarification(text: str) -> None:
 @pytest.mark.parametrize("text", COVERAGE)
 def test_coverage_questions_may_need_clarification(text: str) -> None:
     assert may_need_clarification(text)
+
+
+COMPLAINT_HOW_TO = [
+    "How do I complain to my insurer about a claim?",
+    "How can I complain to my insurance company about delay?",
+    "Where do I escalate a grievance if my insurer is silent?",
+    "How long does my insurer have to reply to a complaint?",
+]
+STILL_ACCOUNT = [
+    "How do I complain about my claim?",
+    "Has my insurer received my documents?",
+    "Did my insurer reject me yesterday?",
+    "What is my insurer's name?",
+    "How do I see my policy complaint?",
+]
+
+
+@pytest.mark.parametrize("text", COMPLAINT_HOW_TO)
+def test_asking_how_to_complain_is_not_about_the_account(text: str) -> None:
+    assert rule_intent(text, signed_in=False) is None
+
+
+@pytest.mark.parametrize("text", STILL_ACCOUNT)
+def test_own_records_still_need_sign_in(text: str) -> None:
+    assert rule_intent(text, signed_in=False) is Intent.account_specific

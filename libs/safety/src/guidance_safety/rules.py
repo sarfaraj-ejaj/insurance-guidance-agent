@@ -203,6 +203,12 @@ _ACCOUNT = (
     ),
     re.compile(r"\b(?:status|details) of my\b"),
 )
+# Asking how to complain names the insurer as the other side, not the asker's own records.
+# Only "my insurer" is set aside: "my claim" or "my policy" in the same question still counts.
+_COMPLAINT_HOW_TO = re.compile(
+    r"^(?:how|where|who|whom|can|what)\b(?=.*\b(?:complain\w*|grievance|escalat\w*|ombudsman)\b)"
+)
+_MY_INSURER = re.compile(r"\bmy (?=(?:insurer|insurance company)\b)")
 
 
 def rule_intent(text: str, signed_in: bool) -> Intent | None:
@@ -215,7 +221,8 @@ def rule_intent(text: str, signed_in: bool) -> Intent | None:
         return Intent.approval_guarantee
     if any(p.search(t) for p in _APPROVAL) and not _is_general_claims_question(t):
         return Intent.approval_guarantee
-    if not signed_in and any(p.search(t) for p in _ACCOUNT):
+    own = _MY_INSURER.sub("the ", t) if _COMPLAINT_HOW_TO.search(t) else t
+    if not signed_in and any(p.search(own) for p in _ACCOUNT):
         return Intent.account_specific
     return None
 

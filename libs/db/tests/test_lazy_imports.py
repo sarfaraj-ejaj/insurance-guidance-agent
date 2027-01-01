@@ -3,7 +3,13 @@
 import subprocess
 import sys
 
-LAZY = ("guidance_db.auth_store", "guidance_db.document_store", "guidance_db.claim_store")
+LAZY = (
+    "guidance_db.auth_store",
+    "guidance_db.document_store",
+    "guidance_db.claim_store",
+    "guidance_db.library_store",
+    "guidance_db.regulation_store",
+)
 
 
 def _run(code: str) -> None:

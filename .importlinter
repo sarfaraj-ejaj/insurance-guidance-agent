@@ -42,6 +42,7 @@ forbidden_modules =
     guidance_db.migrate
     guidance_db.auth_store
     guidance_db.claim_store
+    guidance_db.library_store
     guidance_orchestration.claims
     guidance_orchestration.claim_adapters
     guidance_auth

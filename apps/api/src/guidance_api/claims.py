@@ -27,7 +27,7 @@ from guidance_domain import (
     ItemState,
     TextSource,
 )
-from guidance_reasoning import ClaimDates, render
+from guidance_reasoning import ClaimDates
 from guidance_reasoning.claim_wording import (
     CATEGORY_HEADINGS,
     CHECKLIST_NOTE,
@@ -41,6 +41,7 @@ from guidance_api.common import model_error
 from guidance_api.deps import UserId, get_runtime
 
 if TYPE_CHECKING:
+    from guidance_orchestration.claim_library import RegulationSources
     from guidance_orchestration.claims import ClaimPlanResult
 
 log = get_logger("guidance_api")
@@ -54,6 +55,7 @@ PENDING_VERSION = "pending"  # placeholder until the flow has produced the real 
 # Fixed failure codes written to the log (never a message): the only thing recorded about why.
 FAILURE_CODES = ("gateway_busy", "request_timeout", "generation_failed", "storage_failed")
 MAX_OPEN_CASES = 10
+MAX_CASE_NOTICES = 1000  # cases whose library notices are remembered
 MAX_SUPPORTING = 3
 PAST_DAYS = 3653  # about 10 years
 FUTURE_DAYS = 366
@@ -104,13 +106,21 @@ class ItemStateRequest(BaseModel):
 
 
 class CitationOut(BaseModel):
-    source: Literal["your_document", "general_information"]
+    source: Literal["your_document", "general_information", "regulation"]
     document_id: str | None
     page: int | None
     quote: str
     passage_id: str | None
     version: str | None
     read_by: TextSource  # "ocr": the quote is our reading of a scan
+    # Regulation citations only; null when not known or when the source was withdrawn.
+    publisher: str | None = None
+    reference_no: str | None = None
+    issued_on: date | None = None
+    effective_from: date | None = None
+    effective_to: date | None = None  # exclusive
+    clause_ref: str | None = None
+    source_url: str | None = None
 
 
 class ItemOut(BaseModel):
@@ -126,6 +136,7 @@ class ItemOut(BaseModel):
     due_basis: str | None
     conflict: bool
     state: ItemState
+    version_note: str | None = None  # about the cited regulation's version; show with the item
 
 
 class CreateAccepted(BaseModel):
@@ -236,21 +247,42 @@ def _check_id(value: str) -> None:
 # ---- mapping ------------------------------------------------------------------------------------
 
 
-def _item_out(rt: ClaimRuntime, row: Row) -> ItemOut:
-    item = rt.mappers.item_from_row(row)
-    shown = render(item)
+def _item_out(
+    rt: ClaimRuntime, row: Row, case: Row, sources: "RegulationSources | None"
+) -> ItemOut:
+    item = rt.mappers.item_from_row(row, sources.passages if sources else None)
+    shown = rt.mappers.render(
+        item,
+        event_date=case.get("event_date"),
+        admission_date=case.get("admission_date"),
+        today=rt.mappers.today(),
+        withdrawn_version_ids=sources.withdrawn if sources else (),
+    )
     cite = item.citation
     citation = None
     if cite is not None:
+        law = item.basis is Basis.regulation_says
         general = item.basis is Basis.general_information
+        source: Literal["your_document", "general_information", "regulation"] = "your_document"
+        if general:
+            source = "general_information"
+        elif law:
+            source = "regulation"
         citation = CitationOut(
-            source="general_information" if general else "your_document",
+            source=source,
             document_id=cite.document_id,
             page=cite.page,
             quote=cite.quote,
-            passage_id=cite.passage_id if general else None,
-            version=cite.version if general else None,
+            passage_id=cite.passage_id if general or law else None,
+            version=cite.version if general or law else None,
             read_by=cite.read_by,
+            publisher=cite.publisher,
+            reference_no=cite.reference_no,
+            issued_on=cite.issued_on,
+            effective_from=cite.effective_from,
+            effective_to=cite.effective_to,
+            clause_ref=cite.clause_ref,
+            source_url=cite.source_url,
         )
     return ItemOut(
         id=str(row["id"]),
@@ -265,7 +297,16 @@ def _item_out(rt: ClaimRuntime, row: Row) -> ItemOut:
         due_basis=shown.due_note,
         conflict=item.conflict,
         state=item.state,
+        version_note=shown.version_note,
     )
+
+
+async def _sources(rt: ClaimRuntime, rows: Sequence[Row]) -> "RegulationSources | None":
+    """What stored ``regulation_says`` rows cite; ``None`` when the case cites no regulation."""
+    if rt.regulation is None or not any(r.get("basis") == Basis.regulation_says for r in rows):
+        return None
+    with _storage():
+        return await rt.mappers.load_sources(rows, rt.regulation)
 
 
 def _status_of(row: Row) -> ClaimStatus:
@@ -277,7 +318,13 @@ def _progress_of(row: Row) -> ClaimProgress | None:
     return None if not raw else ClaimProgress(done=raw["done"], total=raw["total"])
 
 
-def _case_out(rt: ClaimRuntime, row: Row, newer: int, notices: list[str]) -> CaseOut:
+def _case_out(
+    rt: ClaimRuntime,
+    row: Row,
+    newer: int,
+    notices: list[str],
+    sources: "RegulationSources | None",
+) -> CaseOut:
     status = _status_of(row)
     return CaseOut(
         id=str(row["id"]),
@@ -297,7 +344,7 @@ def _case_out(rt: ClaimRuntime, row: Row, newer: int, notices: list[str]) -> Cas
         catalogue_version=row["catalogue_version"],
         newer_documents_since=newer,
         headings={c.value: h for c, h in CATEGORY_HEADINGS.items()},
-        items=[_item_out(rt, r) for r in row.get("items", [])],
+        items=[_item_out(rt, r, row, sources) for r in row.get("items", [])],
         notices=notices,
         checklist_note=CHECKLIST_NOTE,
         tick_note=TICK_NOTE,
@@ -423,7 +470,17 @@ async def _respond(rt: ClaimRuntime, user_id: str, row: Row) -> CaseOut:
         used = {row["policy_document_id"], *(i.get("document_id") for i in row["items"])}
         pages = [p for d in used if d for p in await rt.documents.get_pages(user_id, d)]
     items = [rt.mappers.item_from_row(i) for i in row["items"]]
-    return _case_out(rt, row, newer, rt.mappers.scan_notices(items, pages))
+    notices = rt.mappers.scan_notices(items, pages)
+    notices += [n for n in rt.notices.get(str(row["id"]), []) if n not in notices]
+    return _case_out(rt, row, newer, notices, await _sources(rt, row["items"]))
+
+
+def _keep_notices(rt: ClaimRuntime, case_id: str, notices: Sequence[str]) -> None:
+    rt.notices.pop(case_id, None)
+    if notices:
+        while len(rt.notices) >= MAX_CASE_NOTICES:
+            rt.notices.pop(next(iter(rt.notices)))
+        rt.notices[case_id] = list(notices)
 
 
 # ---- routes -------------------------------------------------------------------------------------
@@ -504,6 +561,7 @@ async def _run_generation(
             current = await rt.store.get_case(user_id, case_id)
             if current is None or _status_of(current) is not ClaimStatus.generating:
                 return  # deleted, or already failed: a failed read is final, never write ready
+            _keep_notices(rt, case_id, plan.notices)
             await rt.store.replace_items(user_id, case_id, items, False, case_updates=updates)
             await rt.store.set_status(user_id, case_id, ClaimStatus.ready.value)
     except GuidanceError as exc:
@@ -535,7 +593,8 @@ async def create_claim(
     dates = ClaimDates(
         admission=body.admission_date, discharge=body.discharge_date, event=body.event_date
     )
-    _check_dates(dates, get_runtime(request).clock().date())
+    now = get_runtime(request).clock()
+    _check_dates(dates, now.date())
     policy, extra = await _usable_documents(
         rt, user_id, body.policy_document_id, body.supporting_document_ids
     )
@@ -617,14 +676,16 @@ async def set_item_state(
         row = await rt.store.set_item_state(user_id, case_id, item_id, body.state.value, now)
     if row is None:
         raise _not_found()
-    return _item_out(rt, row)
+    case = await _own_case(rt, user_id, case_id)  # its dates pick the version label
+    return _item_out(rt, row, case, await _sources(rt, [row]))
 
 
 @router.patch("/v1/private/claims/{case_id}", response_model=CaseOut)
 async def update_dates(
     case_id: str, body: DatesRequest, user_id: UserId, rt: Runtime, request: Request
 ) -> CaseOut:
-    """New dates; due dates are recomputed from the stored rules. No model call."""
+    """New dates; due dates are recomputed from the stored rules and cited regulation is
+    chosen again for them. No model call."""
     row = await _own_case(rt, user_id, case_id)
     merged = {
         "admission_date": row.get("admission_date"),
@@ -648,12 +709,38 @@ async def update_dates(
     rules |= {
         r["item_code"]: None for r in row.get("items", []) if r.get("text_source") == TextSource.ocr
     }
-    with _storage():
-        updated = await rt.store.update_dates(
-            user_id, case_id, merged, rt.mappers.recompute(rules, dates)
+    due_dates = rt.mappers.recompute(rules, dates)
+    selected = None
+    changed = any(merged[name] != row.get(name) for name in merged)
+    if changed and _status_of(row) is ClaimStatus.ready:
+        selected = await rt.mappers.reselect(
+            row.get("items", []),
+            claim_type=ClaimType(row["claim_type"]),
+            dates=dates,
+            regulation=rt.library,
+            today=rt.mappers.today(),
         )
+    with _storage():
+        if selected is None or selected.rows is None:
+            updated = await rt.store.update_dates(user_id, case_id, merged, due_dates)
+        else:  # one transaction: the dates are never stored beside items for other dates
+            items = [
+                r | {"due_date": due_dates[r["item_code"]]} if r["item_code"] in due_dates else r
+                for r in selected.rows
+            ]
+            updated = await rt.store.replace_items(
+                user_id,
+                case_id,
+                items,
+                True,
+                case_updates={**merged, "generated_at": row["generated_at"]},
+            )
     if updated is None:
         raise _not_found()
+    if changed:
+        rt.notices.pop(case_id, None)  # they were about the old dates
+        if selected is not None and selected.notices:
+            _keep_notices(rt, case_id, selected.notices)
     return await _respond(rt, user_id, updated)
 
 
@@ -687,6 +774,7 @@ async def refresh_claim(case_id: str, user_id: UserId, rt: Runtime) -> CaseOut:
             updated = await rt.store.set_status(user_id, case_id, ClaimStatus.ready.value)
     if updated is None:
         raise _not_found()
+    _keep_notices(rt, case_id, plan.notices)
     return await _respond(rt, user_id, updated)
 
 
@@ -697,4 +785,5 @@ async def delete_claim(case_id: str, user_id: UserId, rt: Runtime) -> Response:
         deleted = await rt.store.delete_case(user_id, case_id)
     if not deleted:
         raise _not_found()
+    rt.notices.pop(case_id, None)
     return Response(status_code=204)

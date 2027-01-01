@@ -3,6 +3,9 @@
 //   - reverse-proxies by path: /v1/chat -> public app (:8000); /v1/auth, /v1/documents, /v1/private
 //     -> private app (:8001). Origin, Cookie and X-Requested-With pass through unchanged, so the
 //     API's CSRF check sees the browser's real Origin (http://localhost:3000). Streams are piped.
+// With --admin it serves the staff bundle instead (port 3002, dist-admin/) and proxies only /library
+// to the library app (LIBRARY_API, :8002), which must list this origin in
+// GUIDANCE_LIBRARY_ALLOWED_ORIGINS (http://localhost:3002).
 // Env: PORT (3000), HOST (127.0.0.1; use 0.0.0.0 inside a container), PUBLIC_API, PRIVATE_API, DIST.
 import { createReadStream, statSync } from "node:fs";
 import http from "node:http";
@@ -117,11 +120,14 @@ function proxy(req, res, target) {
   req.pipe(up);
 }
 
-export function createDevServer({ distDir, publicApi = "http://127.0.0.1:8000", privateApi = "http://127.0.0.1:8001" }) {
+export function createDevServer({ distDir, publicApi = "http://127.0.0.1:8000", privateApi = "http://127.0.0.1:8001", libraryApi }) {
+  const library = libraryApi === undefined ? null : new URL(libraryApi);
   const targets = { public: new URL(publicApi), private: new URL(privateApi) };
   return http.createServer((req, res) => {
     const url = req.url ?? "/";
+    if (library !== null && url.startsWith("/library/")) return proxy(req, res, library);
     if (url.startsWith("/v1/") || url === "/v1") {
+      if (library !== null) return problem(res, 404, "not_found", "The requested resource was not found.");
       const which = routeFor(url);
       if (which === null) return problem(res, 404, "not_found", "The requested resource was not found.");
       return proxy(req, res, targets[which]);
@@ -132,12 +138,14 @@ export function createDevServer({ distDir, publicApi = "http://127.0.0.1:8000", 
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const here = dirname(fileURLToPath(import.meta.url));
-  const port = Number(process.env.PORT ?? 3000);
+  const admin = process.argv.includes("--admin");
+  const port = Number(process.env.PORT ?? (admin ? 3002 : 3000));
   const host = process.env.HOST ?? "127.0.0.1";
   const server = createDevServer({
-    distDir: process.env.DIST ?? join(here, "..", "dist"),
+    distDir: process.env.DIST ?? join(here, "..", admin ? "dist-admin" : "dist"),
     publicApi: process.env.PUBLIC_API ?? "http://127.0.0.1:8000",
     privateApi: process.env.PRIVATE_API ?? "http://127.0.0.1:8001",
+    ...(admin ? { libraryApi: process.env.LIBRARY_API ?? "http://127.0.0.1:8002" } : {}),
   });
   server.listen(port, host, () => console.info(`web dev server on http://${host}:${port} (open http://localhost:${port})`));
 }

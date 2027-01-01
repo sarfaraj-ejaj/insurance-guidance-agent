@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "build": "node tools/build.mjs",
     "dev": "node tools/dev-server.mjs",
+    "dev:admin": "node tools/dev-server.mjs --admin",
     "test": "tsc -p tsconfig.test.json && node --test \".test-build/tests/**/*.test.js\" \"tests/**/*.test.mjs\"",
     "check:static": "node tools/build.mjs && node tools/check-static.mjs",
     "check:contract": "node tools/check-contract.mjs",

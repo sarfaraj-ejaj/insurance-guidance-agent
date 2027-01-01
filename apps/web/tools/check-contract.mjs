@@ -1,4 +1,4 @@
-// Contract check (D13 item 3): the calls in src/ against docs/api/{public,private}.openapi.json.
+// Contract check (D13 item 3): the calls in src/ against docs/api/{public,private,library}.openapi.json.
 // Uses the TypeScript compiler we already have to read each call's method, path, query, JSON body type
 // and response type; no validator package.
 //   node tools/check-contract.mjs [--json FILE]
@@ -14,7 +14,7 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
 export function loadSnapshots(dir = join(webRoot, "..", "..", "docs", "api")) {
   const read = (name) => JSON.parse(readFileSync(join(dir, `${name}.openapi.json`), "utf8"));
-  return { public: read("public"), private: read("private") };
+  return { public: read("public"), private: read("private"), library: read("library") };
 }
 
 function program(extraSources) {
@@ -134,7 +134,7 @@ export function checkContract({ snapshots = loadSnapshots(), extraSources = {} }
   const success = (op) => Object.entries(op.responses).find(([code]) => code.startsWith("2"));
 
   function operation(method, path, where) {
-    const doc = path === "/v1/chat" ? snapshots.public : snapshots.private;
+    const doc = path === "/v1/chat" ? snapshots.public : path.startsWith("/library/") ? snapshots.library : snapshots.private;
     const key = Object.keys(doc.paths).find((k) => k.replace(/\{[^}]*\}/g, "{}") === path);
     const op = key === undefined ? undefined : doc.paths[key][method.toLowerCase()];
     if (!op) mismatches.add(`${where}: no such operation in the snapshot`);

@@ -1,5 +1,7 @@
 """Worker loop and per-job pipeline.
 
+Library (regulatory) jobs are taken only when no private document is queued; see ``library``.
+
 Privacy: logs carry job id, document id, status, counts, durations and error codes only. Never
 document text, field values, quotes, filenames, user ids or exception messages (class name only).
 
@@ -45,11 +47,13 @@ from guidance_llm import ModelGateway, create_gateway
 from guidance_worker.isolation import (
     DOCUMENT_BUDGET_S,
     JOB_DIR_PREFIX,
+    LIBRARY_JOB_DIR_PREFIX,
     PARSE_TIMEOUT_S,
     ParseFn,
     ParseOutcome,
     parse_isolated,
 )
+from guidance_worker.library import LIBRARY_JOB_TIMEOUT_S, LibraryJobQueue, process_library_job
 
 log = logging.getLogger("guidance_worker")
 
@@ -62,6 +66,7 @@ BUSY_WAIT_MAX_S = 120.0  # ingestion never waits longer than this per model call
 EMBED_DIM = 1024  # bge-m3; must equal private_passage.embedding vector(1024)
 MAX_EMBED_CHARS = 6000  # clause text sent to the embedder (stored text is not truncated)
 STALE_DIR_S = 20 * 60.0  # older job directories belong to a worker that died
+LIBRARY_STALE_DIR_S = LIBRARY_JOB_TIMEOUT_S + 10 * 60.0
 
 
 class DocumentStoreLike(Protocol):
@@ -127,6 +132,9 @@ class Deps:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     waited_s: float = 0.0  # total yielded time for the job in progress (reset per job)
     now: Callable[[], datetime] = field(default_factory=lambda: lambda: datetime.now(UTC))
+    library_queue: LibraryJobQueue | None = None  # None: private documents only
+    library_parse: ParseFn | None = None  # None: extract_text with OCR and LIBRARY_LIMITS
+    library_timeout_s: float = LIBRARY_JOB_TIMEOUT_S
 
 
 class _Done(Exception):
@@ -150,6 +158,7 @@ def backoff_seconds(attempts: int) -> float:
 
 def build_deps() -> Deps:
     from guidance_db import PgDocumentStore, PgJobQueue, PgPrivatePassageStore, worker_engine
+    from guidance_db.library_store import PgLibraryJobQueue
 
     engine = worker_engine()
     return Deps(
@@ -158,6 +167,7 @@ def build_deps() -> Deps:
         passages=PgPrivatePassageStore(engine),
         blobs=LocalBlobStore(Path(get_settings().blob_dir)),
         gateway=create_gateway(),
+        library_queue=PgLibraryJobQueue(engine),
     )
 
 
@@ -405,25 +415,57 @@ async def process_job(job: dict[str, Any], deps: Deps) -> None:
     )
 
 
+async def _run_library_once(deps: Deps) -> bool:
+    queue = deps.library_queue
+    if queue is None:
+        return False
+    try:
+        job = await queue.claim(deps.worker_id)
+    except Exception as exc:
+        log.error("library_claim_failed error_class=%s", type(exc).__name__)
+        return False
+    if job is None:
+        return False
+    deps.waited_s = 0.0
+    await process_library_job(
+        job,
+        worker_id=deps.worker_id,
+        queue=queue,
+        blobs=deps.blobs,
+        gateway=deps.gateway,
+        wait=lambda: wait_while_busy(deps),
+        clock=deps.now,
+        timeout_s=deps.library_timeout_s,
+        parse=deps.library_parse,
+        ocr=deps.ocr,
+        temp_root=deps.temp_root,
+    )
+    return True
+
+
 async def run_once(deps: Deps) -> bool:
-    """Claim and process one job. False when idle (or the queue is unreachable)."""
+    """Claim and process one job, private documents first.
+
+    False when idle (or the queue is unreachable).
+    """
     try:
         job = await deps.queue.claim(deps.worker_id)
     except Exception as exc:
         log.error("claim_failed error_class=%s", type(exc).__name__)
         return False
     if job is None:
-        return False
+        return await _run_library_once(deps)
     await process_job(job, deps)
     return True
 
 
 def sweep_job_dirs(temp_root: str | None = None) -> None:
     """Remove job directories (they hold page images) left behind by a killed worker."""
-    cutoff = time.time() - STALE_DIR_S
+    now = time.time()
     for path in Path(temp_root or tempfile.gettempdir()).glob(f"{JOB_DIR_PREFIX}*"):
         with contextlib.suppress(OSError):
-            if path.stat().st_mtime < cutoff:
+            library = path.name.startswith(LIBRARY_JOB_DIR_PREFIX)
+            if path.stat().st_mtime < now - (LIBRARY_STALE_DIR_S if library else STALE_DIR_S):
                 shutil.rmtree(path, ignore_errors=True)
 
 

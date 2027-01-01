@@ -14,6 +14,7 @@ from guidance_core import Settings, get_logger
 from guidance_domain import ClaimType, Passage
 from guidance_reasoning import GeneralHit
 from guidance_reasoning.claim_catalogue import GeneralTopic, general_topics_for
+from guidance_retrieval import Retriever
 
 from guidance_orchestration.adapters import build_public_retriever
 from guidance_orchestration.chat import MIN_TOP_SCORE
@@ -35,6 +36,11 @@ def build_knowledge_retriever(
     settings: Settings | None = None,
 ) -> KnowledgeRetriever:
     """Retriever over the public knowledge table only (the ``guidance_public`` role)."""
+    return build_public_retriever(settings, regulation=False)
+
+
+def build_regulation_retriever(settings: Settings | None = None) -> Retriever:
+    """For ``ClaimDeps.regulation``: searches the published library (and knowledge)."""
     return build_public_retriever(settings)
 
 

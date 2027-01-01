@@ -1,4 +1,7 @@
-"""Pure OTP login logic. Standard library plus guidance_core only: no I/O, no database."""
+"""Pure login logic: customer OTP and staff password + TOTP.
+
+Standard library plus guidance_core only: no I/O, no database.
+"""
 
 from guidance_auth.codes import (
     hash_code,
@@ -16,6 +19,17 @@ from guidance_auth.limits import (
     VerifyCounts,
     decide_request,
     decide_verify,
+)
+from guidance_auth.passwords import (
+    DEFAULT_SCRYPT,
+    PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
+    PasswordProblem,
+    ScryptParams,
+    hash_password,
+    password_needs_rehash,
+    password_problem,
+    verify_password,
 )
 from guidance_auth.phone import mask_phone, normalise_phone_in
 from guidance_auth.senders import (
@@ -36,35 +50,84 @@ from guidance_auth.sessions import (
     should_touch,
     touch_times,
 )
+from guidance_auth.staff import (
+    STAFF_ABSOLUTE_HOURS,
+    STAFF_IDLE_MINUTES,
+    StaffLimits,
+    StaffLoginCounts,
+    decide_staff_login,
+    is_staff_token,
+    mint_staff_token,
+    staff_session_times,
+    staff_session_valid,
+    staff_touch,
+    verify_staff_credentials,
+)
+from guidance_auth.totp import (
+    TotpAlgorithm,
+    new_totp_secret,
+    totp_code,
+    totp_secret_base32,
+    totp_secret_from_base32,
+    totp_uri,
+    verify_totp,
+)
 
 __all__ = [
+    "DEFAULT_SCRYPT",
+    "PASSWORD_MAX_LENGTH",
+    "PASSWORD_MIN_LENGTH",
+    "STAFF_ABSOLUTE_HOURS",
+    "STAFF_IDLE_MINUTES",
     "ConsoleOtpSender",
     "Decision",
     "InMemoryOtpSender",
     "Limits",
     "OtpSender",
+    "PasswordProblem",
     "RequestCounts",
+    "ScryptParams",
     "SenderNotAllowedError",
     "SentOtp",
     "SessionTimes",
+    "StaffLimits",
+    "StaffLoginCounts",
+    "TotpAlgorithm",
     "VerifyCounts",
     "assert_sender_allowed",
     "consent_ok",
     "decide_request",
+    "decide_staff_login",
     "decide_verify",
     "fixed_code_allowed",
     "hash_code",
+    "hash_password",
     "hash_phone",
     "hash_token",
+    "is_staff_token",
     "mask_phone",
+    "mint_staff_token",
     "mint_token",
     "new_code",
     "new_salt",
+    "new_totp_secret",
     "normalise_phone_in",
+    "password_needs_rehash",
+    "password_problem",
     "reauth_fresh",
     "session_times",
     "session_valid",
     "should_touch",
+    "staff_session_times",
+    "staff_session_valid",
+    "staff_touch",
+    "totp_code",
+    "totp_secret_base32",
+    "totp_secret_from_base32",
+    "totp_uri",
     "touch_times",
     "verify_code",
+    "verify_password",
+    "verify_staff_credentials",
+    "verify_totp",
 ]

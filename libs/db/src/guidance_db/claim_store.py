@@ -69,17 +69,20 @@ _ITEM_COLUMNS = (
     "state",
     "done_at",
     "text_source",
+    "regulation_version_id",
 )
 _ITEM_SELECT = "SELECT " + ", ".join(_ITEM_COLUMNS) + " FROM claim_item"  # noqa: S608
 _ITEM_REQUIRED = ("item_code", "category", "found", "label_code")
 _ITEM_INSERT = (
     "INSERT INTO claim_item (id, case_id, owner_user_id, position, item_code, category, found, "  # noqa: S608 (fixed fragments; values are bound)
     "label_code, basis, document_id, page, quote, document_sha256, knowledge_passage_id, "
-    "knowledge_version, rule, due_date, conflict, state, done_at, text_source) "
+    "knowledge_version, rule, due_date, conflict, state, done_at, text_source, "
+    "regulation_version_id) "
     "VALUES (:id, :case_id, :uid, "
     ":position, :item_code, :category, :found, :label_code, :basis, :document_id, :page, :quote, "
     ":document_sha256, :knowledge_passage_id, :knowledge_version, CAST(:rule AS jsonb), "
-    ":due_date, :conflict, :state, :done_at, :text_source)"
+    ":due_date, :conflict, :state, :done_at, :text_source, "
+    ":regulation_version_id)"
 )
 _STATES = ("todo", "done", "not_applicable")
 
@@ -125,6 +128,7 @@ def _item_params(
         "state": state,
         "done_at": done_at,
         "text_source": _opt_str(item.get("text_source")),
+        "regulation_version_id": item.get("regulation_version_id"),
     }
 
 
@@ -356,6 +360,16 @@ class PgClaimStore:
                 rows.append(_item_params(user_id, case_id, i, it, state, done_at))
             if rows:
                 s.execute(text(_ITEM_INSERT), rows)
+            dates = [k for k in _DATE_KEYS if k in updates]
+            if dates:
+                s.execute(
+                    text(
+                        "UPDATE claim_case SET "  # noqa: S608 (column names from _DATE_KEYS)
+                        + ", ".join(f"{k} = :{k}" for k in dates)
+                        + " WHERE id = :id"
+                    ),
+                    {**{k: updates[k] for k in dates}, "id": case_id},
+                )
             s.execute(
                 text(
                     "UPDATE claim_case SET generated_at = COALESCE(:generated_at, now()), "
@@ -470,7 +484,8 @@ class PgClaimStore:
         """Replace ALL items in one transaction (refresh); with ``keep_state`` the state and
         ``done_at`` of an item are carried over by ``item_code``. ``generated_at`` becomes now
         unless ``case_updates`` (``generated_at``, ``generator_version``, ``catalogue_version``)
-        says otherwise. None (nothing changed) when the case is not the user's."""
+        says otherwise. Date keys in ``case_updates`` set those case dates in the same
+        transaction. None (nothing changed) when the case is not the user's."""
         return await asyncio.to_thread(
             self._replace_items, user_id, case_id, items, keep_state, case_updates
         )

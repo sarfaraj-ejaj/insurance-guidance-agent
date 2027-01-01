@@ -28,8 +28,8 @@ export function walk(node, out = []) {
 export const textOf = (node) => (typeof node === "string" ? node : node.children.map(textOf).join(" "));
 
 /** The skeleton of public/index.html (read from the file, so a lost landmark there is seen). */
-export function fakeDocument() {
-  const html = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
+export function fakeDocument(page = "../../public/index.html") {
+  const html = readFileSync(new URL(page, import.meta.url), "utf8");
   const body = new El("body");
   const inner = /<body>([\s\S]*)<\/body>/.exec(html)[1].replace(/<noscript>[\s\S]*?<\/noscript>/g, "");
   for (const m of inner.matchAll(/<([a-z]+)([^>]*)>([^<]*)<\/\1>/g)) {

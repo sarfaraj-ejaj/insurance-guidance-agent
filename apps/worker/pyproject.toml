@@ -10,6 +10,7 @@ dependencies = [
   "guidance-documents",
   "guidance-ingestion",
   "guidance-db",
+  "guidance-orchestration",
 ]
 
 [tool.uv.sources]
@@ -19,6 +20,7 @@ guidance-llm = { workspace = true }
 guidance-documents = { workspace = true }
 guidance-ingestion = { workspace = true }
 guidance-db = { workspace = true }
+guidance-orchestration = { workspace = true }
 
 [dependency-groups]
 dev = ["fpdf2>=2.8"]

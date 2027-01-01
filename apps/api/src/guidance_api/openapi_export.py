@@ -12,8 +12,8 @@ from typing import Literal
 from fastapi import FastAPI
 from guidance_core import Settings
 
-Service = Literal["public", "private"]
-SERVICES: tuple[Service, ...] = ("public", "private")
+Service = Literal["public", "private", "library"]
+SERVICES: tuple[Service, ...] = ("public", "private", "library")
 
 
 def _build(service: Service) -> FastAPI:
@@ -21,6 +21,10 @@ def _build(service: Service) -> FastAPI:
         from guidance_api.public_app import create_public_app
 
         return create_public_app()
+    if service == "library":
+        from guidance_api.library_app import create_library_app
+
+        return create_library_app(settings=Settings(_env_file=None, env="test"))  # type: ignore[call-arg]
     from guidance_auth import InMemoryOtpSender
 
     from guidance_api.private_app import create_private_app

@@ -2,7 +2,7 @@ from guidance_orchestration.prompts import load_prompt
 
 
 def test_prompts_load_with_schema_and_version() -> None:
-    expected = {"classify": "v3", "rewrite": "v1", "compose": "v1"}
+    expected = {"classify": "v4", "rewrite": "v1", "compose": "v1"}
     for name, version in expected.items():
         p = load_prompt(name)
         assert p.version_id == f"{name}.{version}"
@@ -14,15 +14,16 @@ def test_classify_v1_still_loadable() -> None:
     assert load_prompt("classify", "v1").version_id == "classify.v1"
 
 
-def test_classify_v3_limits_questions_to_two() -> None:
+def test_current_classify_limits_questions_to_two() -> None:
     p = load_prompt("classify")
-    assert p.version_id == "classify.v3"
+    assert p.version_id == "classify.v4"
     assert p.schema["properties"]["clarifying_questions"]["maxItems"] == 2
     assert "never more than two" in p.text
 
 
 def test_older_classify_versions_still_loadable() -> None:
     assert load_prompt("classify", "v2").version_id == "classify.v2"
+    assert load_prompt("classify", "v3").version_id == "classify.v3"
 
 
 def test_private_prompts_load() -> None:
@@ -111,3 +112,11 @@ def test_analyse_v3_keeps_rules_and_shrinks() -> None:
     ):
         assert phrase in v3.text
     assert len(v3.text) < len(v2.text)
+
+
+def test_current_classify_treats_dated_regulation_questions_as_in_scope() -> None:
+    for name, version in (("classify", "v4"),):
+        p = load_prompt(name)
+        assert p.version_id == f"{name}.{version}"
+        for phrase in ("regulator", "complain", "date or year never changes the intent"):
+            assert phrase in p.text

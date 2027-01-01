@@ -304,7 +304,7 @@ def test_composite_fk_blocks_cross_user_attachment(engines: dict[str, Engine]) -
 
 BAD_ITEMS: dict[str, Callable[[str], dict[str, Any]]] = {
     "claim_item_category_check": lambda d: policy_item(d, category="outcome"),
-    "claim_item_basis_check": lambda d: policy_item(d, basis="regulation_says"),
+    "claim_item_basis_check": lambda d: policy_item(d, basis="based_on_documents"),
     "claim_item_state_check": lambda d: policy_item(d, state="approved"),
     "claim_item_basis_needs_found": lambda d: policy_item(d, found=False),
     "claim_item_found_iff_basis": lambda d: policy_item(d, basis=None),
@@ -843,3 +843,18 @@ def test_migration_0007_round_trip(fresh_db: tuple[str, str]) -> None:
         assert got[0]["status"] == "ready" and got[0]["progress"] is None
     finally:
         app_e.dispose()
+
+
+def test_replace_items_can_change_the_dates_in_the_same_transaction(
+    engines: dict[str, Engine], store: PgClaimStore
+) -> None:
+    user = uid("a")
+    case = seed(engines["app"], user)
+    items = [policy_item(case["doc"], "code_0")]
+    dates = {"admission_date": None, "discharge_date": None, "event_date": date(2027, 2, 2)}
+    updated = asyncio.run(store.replace_items(user, case["case"], items, True, case_updates=dates))
+    assert updated is not None and len(updated["items"]) == 1
+    assert {k: updated[k] for k in dates} == dates
+    # without date keys the dates stay as they are
+    again = asyncio.run(store.replace_items(user, case["case"], items, True))
+    assert again is not None and again["event_date"] == date(2027, 2, 2)

@@ -34,3 +34,10 @@ New in Slice 7:
 
 A `maxLength` below a legitimate verbatim quote truncates it and fails verification (the quote is then
 dropped, which is safe but loses a finding), so keep the limits generous.
+
+## Since Slice 9: classify.v4
+
+`classify.v4` replaces `classify.v3` in the public flow (dated regulatory questions were labelled
+`out_of_scope`). `classify_rewrite.v1` is unchanged: rewording it also changed the search query and
+made coverage answers worse, so the private flow asks `classify.v4` for a second opinion before it
+refuses a question as out of scope. Measure changes with `python -m guidance_evals.scope_eval`.

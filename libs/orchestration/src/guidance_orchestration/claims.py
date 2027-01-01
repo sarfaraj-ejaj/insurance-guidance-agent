@@ -44,7 +44,6 @@ from guidance_reasoning import (
     Candidate,
     ClaimDates,
     GeneralHit,
-    RenderedItem,
     Topic,
     VerifiedEvidence,
     build_plan,
@@ -65,7 +64,7 @@ from guidance_reasoning.claim_catalogue import (
 )
 from guidance_reasoning.claim_plan import MAX_ITEMS
 from guidance_retrieval import trim_text
-from guidance_safety import ClaimTextItem, check_claim_plan
+from guidance_safety import check_claim_plan
 
 from guidance_orchestration.budget import (
     CLAIM_BUDGET_S,
@@ -76,8 +75,14 @@ from guidance_orchestration.budget import (
 )
 from guidance_orchestration.cache import CandidateCache
 from guidance_orchestration.claim_adapters import KnowledgeRetriever, fetch_general_hits
+from guidance_orchestration.claim_library import (
+    RegulationRetriever,
+    library_items,
+)
+from guidance_orchestration.claim_library import as_text_item as _as_text_item
 from guidance_orchestration.private_passages import page_of
 from guidance_orchestration.prompts import PROMPT_DIR_ENV, Prompt
+from guidance_orchestration.public_library import india_today
 
 log = get_logger("guidance_orchestration")
 
@@ -129,6 +134,8 @@ class ClaimDeps:
     max_group_passages: int = MAX_GROUP_PASSAGES  # passages shown to the model per group
     cache: CandidateCache | None = None  # ``process_candidate_cache()`` turns caching on
     monotonic: Callable[[], float] = field(default=time.monotonic)
+    # The published library (``build_regulation_retriever()``); None cites no regulation.
+    regulation: RegulationRetriever | None = None
 
 
 @dataclass(frozen=True)
@@ -453,17 +460,6 @@ def _report_progress(hook: Callable[[int, int], None] | None, done: int, total: 
 # ---- wording check ---------------------------------------------------------------------------
 
 
-def _as_text_item(r: RenderedItem) -> ClaimTextItem:
-    """Adapt R2's RenderedItem (due_note, quote) to S12's structural type (computed, quotes)."""
-    return ClaimTextItem(
-        item_code=r.item_code,
-        label=r.label,
-        detail=r.detail,
-        computed=[r.due_note] if r.due_note else [],
-        quotes=[r.quote] if r.quote else [],
-    )
-
-
 def _not_found(item: ChecklistItem) -> ChecklistItem:
     code = DOCUMENTS_TOPIC if item.item_code.startswith(DOC_ITEM_PREFIX) else item.item_code
     return ChecklistItem(item_code=code, category=item.category, found=False, label_code=code)
@@ -501,7 +497,12 @@ def _check_items(items: list[ChecklistItem]) -> tuple[list[ChecklistItem], int]:
 
 
 def _from_scan(item: ChecklistItem) -> bool:
-    return item.citation is not None and item.citation.read_by is TextSource.ocr
+    """A quote read from the USER's scan (a scanned regulation has its own version label)."""
+    return (
+        item.basis is not Basis.regulation_says
+        and item.citation is not None
+        and item.citation.read_by is TextSource.ocr
+    )
 
 
 def claim_scan_notices(
@@ -517,10 +518,14 @@ def claim_scan_notices(
     return out
 
 
-def item_from_row(row: Mapping[str, Any]) -> ChecklistItem:
+def item_from_row(
+    row: Mapping[str, Any], regulation: Mapping[str, Passage] | None = None
+) -> ChecklistItem:
     """A stored ``claim_item`` row as a ``ChecklistItem``, keeping how its quote was read.
 
-    A row read from a scan never yields a rule or a due date.
+    A row read from a scan never yields a rule or a due date. ``regulation`` is
+    ``load_regulation_sources(...).passages``; without it a regulation citation lacks its
+    version label.
     """
     basis = Basis(row["basis"]) if row.get("basis") else None
     read_by = TextSource(row.get("text_source") or "text_layer")
@@ -542,7 +547,13 @@ def item_from_row(row: Mapping[str, Any]) -> ChecklistItem:
             passage_id=row.get("knowledge_passage_id"),
             quote=row.get("quote") or "",
         )
-    scanned = citation is not None and citation.read_by is TextSource.ocr
+    elif basis is Basis.regulation_says:
+        citation = _regulation_citation(row, (regulation or {}).get(row["knowledge_passage_id"]))
+    scanned = (
+        basis is not Basis.regulation_says
+        and citation is not None
+        and citation.read_by is TextSource.ocr
+    )
     return ChecklistItem(
         item_code=row["item_code"],
         category=ItemCategory(row["category"]),
@@ -554,6 +565,31 @@ def item_from_row(row: Mapping[str, Any]) -> ChecklistItem:
         due_date=None if scanned else row.get("due_date"),
         conflict=bool(row.get("conflict", False)),
         state=ItemState(row.get("state") or "todo"),
+    )
+
+
+def _regulation_citation(row: Mapping[str, Any], passage: Passage | None) -> Citation:
+    cite = Citation(
+        id=str(row["id"]),
+        source_type=SourceType.regulation,
+        version=row["regulation_version_id"],
+        passage_id=row["knowledge_passage_id"],
+        quote=row.get("quote") or "",
+    )
+    if passage is None or passage.version != cite.version:
+        return cite  # withdrawn, or the sources were not loaded
+    return cite.model_copy(
+        update={
+            "page": passage.page,
+            "read_by": passage.text_source,
+            "publisher": passage.publisher,
+            "reference_no": passage.reference_no,
+            "issued_on": passage.issued_on,
+            "effective_from": passage.effective_from,
+            "effective_to": passage.effective_to,
+            "clause_ref": passage.clause_ref,
+            "source_url": passage.source_url,
+        }
     )
 
 
@@ -655,11 +691,15 @@ async def generate_claim_plan(
 
     items = build_plan(claim_type, evidence, general, dates)
     items, violations = _check_items(items)
+    library = await library_items(deps.regulation, claim_type, dates, india_today(deps.clock()))
+    at = next((n for n, i in enumerate(items) if i.category is ItemCategory.general), len(items))
+    items[at:at] = library.items
     items = items[:MAX_ITEMS]  # the store does not enforce the cap (D10)
-    notices = claim_scan_notices(items)
+    scan_notices = claim_scan_notices(items)
+    notices = scan_notices + library.notices
     # Plan-level check: items were checked one by one above; only the notice is checked here.
     if any(_from_scan(i) for i in items) and check_claim_plan(
-        [], read_by_ocr=True, scan_notice=SCAN_NOTICE, notices=notices
+        [], read_by_ocr=True, scan_notice=SCAN_NOTICE, notices=scan_notices
     ):
         raise ClaimUnavailable("scan notice missing")
     found, missing = _count_topics(topics, items)
@@ -708,6 +748,43 @@ async def generate_claim_plan(
 # ---- helpers for the API layer (no model, no database) ---------------------------------------
 
 
+@dataclass(frozen=True)
+class Reselection:
+    rows: list[dict[str, Any]] | None  # None: the stored regulation items stay as they are
+    notices: list[str]
+
+
+def _law_key(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    keys = ("item_code", "knowledge_passage_id", "regulation_version_id", "quote")
+    return tuple(row.get(k) for k in keys)
+
+
+async def reselect_regulation(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    claim_type: ClaimType,
+    dates: ClaimDates,
+    regulation: RegulationRetriever | None,
+    today: date,
+) -> Reselection:
+    """The stored item rows of a case whose dates changed (D5). No model call.
+
+    Regulation items are chosen again for ``dates``; one whose version does not cover them is
+    dropped, also when the library cannot be read. All other rows are returned as they were.
+    Save with ``replace_items(keep_state=True)``, with the new dates in ``case_updates``.
+    """
+    found = await library_items(regulation, claim_type, dates, today)
+    law = item_rows(found.items, primary_document_id="")
+    old = [r for r in rows if r.get("basis") == Basis.regulation_says.value]
+    if sorted(map(_law_key, law), key=repr) == sorted(map(_law_key, old), key=repr):
+        return Reselection(None, found.notices)
+    out = [dict(r) for r in rows if r.get("basis") != Basis.regulation_says.value]
+    general = ItemCategory.general.value
+    at = next((n for n, r in enumerate(out) if r["category"] == general), len(out))
+    out[at:at] = law
+    return Reselection(out[:MAX_ITEMS], found.notices)
+
+
 def item_rows(
     items: Sequence[ChecklistItem],
     *,
@@ -727,6 +804,7 @@ def item_rows(
     for item in items:
         cit = item.citation
         policy = item.basis is Basis.policy_says
+        law = item.basis is Basis.regulation_says
         doc_id = (cit.document_id or primary_document_id) if cit and policy else None
         rows.append(
             {
@@ -740,7 +818,8 @@ def item_rows(
                 "quote": cit.quote if cit else None,
                 "document_sha256": shas.get(doc_id) if doc_id else None,
                 "knowledge_passage_id": cit.passage_id if cit and not policy else None,
-                "knowledge_version": cit.version if cit and not policy else None,
+                "knowledge_version": cit.version if cit and not policy and not law else None,
+                "regulation_version_id": cit.version if cit and law else None,
                 "rule": None if _from_scan(item) else item.rule,
                 "due_date": None if _from_scan(item) else item.due_date,
                 "conflict": item.conflict,

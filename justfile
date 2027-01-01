@@ -65,9 +65,21 @@ migrate:
 ingest:
     {{run}} uv run python scripts/ingest_knowledge.py
 
+# The worker, private app and library app share uploaded files in a Docker volume outside the repository.
+blobrun := dc + " run --rm -v guidance-blobs:/data/blobs -e GUIDANCE_BLOB_DIR=/data/blobs -e UV_PROJECT_ENVIRONMENT=/opt/venv/" + venv
+
 # Run the document ingestion worker (needs `just up`, `just migrate`, Ollama with bge-m3 and llama3.1:8b)
 worker:
-    {{run}} uv run python -m guidance_worker
+    {{blobrun}} dev uv run python -m guidance_worker
+
+# Private (signed-in user) API on http://localhost:8001
+private-api:
+    {{blobrun}} -p 127.0.0.1:8001:8001 dev uv run python -m guidance_api private --host 0.0.0.0
+
+# Staff library app and its screens on http://localhost:8002 (needs `just up`, `just migrate`, `just web-setup`).
+# Create accounts with: python -m guidance_api staff create --username ... --display-name ... --role preparer|approver
+library: web-build
+    {{blobrun}} -p 127.0.0.1:8002:8002 -e GUIDANCE_LIBRARY_WEB_DIR=apps/web/dist-admin dev uv run python -m guidance_api library --host 0.0.0.0
 
 models:
     ollama pull bge-m3

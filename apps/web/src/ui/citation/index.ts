@@ -3,6 +3,7 @@
 import { describeError, type ErrorView } from "../../api/errors.js";
 import type { Citation } from "../../api/types.js";
 import { S } from "../../strings.js";
+import { formatDate } from "../date.js";
 import { errorBox } from "../errorBox.js";
 import { h, type VNode } from "../h.js";
 import { highlight, highlightWindow } from "./highlight.js";
@@ -31,13 +32,42 @@ export type CardCtx = {
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+// "your_document" is the claim checklist's name for the same thing.
+const OWN_SOURCES = new Set(["user_policy", "user_schedule", "user_document", "your_document"]);
+
+/** The user's own upload. A public source has a document id too, but not one the page can open. */
+export function isOwnDocument(c: Citation): boolean {
+  return OWN_SOURCES.has(c.source_type);
+}
+
+/** Which text of which regulation this is. The source address is text, never a link (D9). */
+function regulationLines(c: Citation): VNode {
+  const date = (iso: string | null | undefined, label: (d: string) => string): string | null => {
+    const d = formatDate(iso ?? "");
+    return d === "" ? null : label(d);
+  };
+  const lines = [
+    c.publisher ?? S.chat.regulationSource,
+    c.reference_no ? S.chat.reference(c.reference_no) : null,
+    c.version ? S.chat.version(c.version) : null,
+    date(c.issued_on, S.chat.issuedOn),
+    date(c.effective_from, S.chat.inForceFrom),
+    date(c.effective_to, S.chat.inForceBefore),
+    c.clause_ref ? S.chat.clause(c.clause_ref) : null,
+    c.page !== null ? S.chat.page(c.page) : null,
+    c.source_url ? S.chat.sourceUrl(c.source_url) : null,
+  ];
+  return h("ul", { class: "citation-details" }, lines.filter((l) => l !== null).map((l) => h("li", {}, l)));
+}
+
 /** Visually hidden text for screen readers (class defined in the stylesheet). */
 const srOnly = (text: string): VNode => h("span", { class: "sr-only" }, text);
 
 export function citationCard(c: Citation, ctx: CardCtx): VNode {
-  const hasDoc = c.document_id !== null && SAFE_ID.test(c.document_id);
+  const own = isOwnDocument(c);
+  const hasDoc = own && c.document_id !== null && SAFE_ID.test(c.document_id);
   const place =
-    c.document_id === null
+    !own || c.document_id === null
       ? S.chat.generalSource
       : c.page !== null
         ? S.chat.yourDocumentPage(ctx.documentLabel, c.page)
@@ -48,8 +78,8 @@ export function citationCard(c: Citation, ctx: CardCtx): VNode {
     "article",
     { class: "citation", ...(ctx.id !== undefined ? { id: ctx.id } : {}) },
     h("blockquote", {}, c.quote),
-    h("p", { class: "citation-place" }, place),
-    c.read_by === "ocr" ? h("p", { class: "citation-note" }, S.chat.ocrQuote) : null,
+    c.source_type === "regulation" ? regulationLines(c) : h("p", { class: "citation-place" }, place),
+    c.read_by === "ocr" ? h("p", { class: "citation-note" }, own ? S.chat.ocrQuote : S.chat.ocrQuoteLibrary) : null,
     hasDoc ? h("p", {}, h("a", { href: `#/documents/${c.document_id}` }, S.chat.openDocument)) : null,
     canShow
       ? h(

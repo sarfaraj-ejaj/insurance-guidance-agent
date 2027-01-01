@@ -61,6 +61,7 @@ from guidance_orchestration.chat import (
     SMALLTALK_MESSAGE,
     _Busy,
     _call,
+    _classify,
     _Run,
     _str_list,
 )
@@ -310,6 +311,12 @@ async def _classify_and_rewrite(
     intent = _valid_intent(data.get("intent")) if data else None
     raw = data.get("query") if data else None
     query = raw.strip() if isinstance(raw, str) and raw.strip() else None
+    if intent is Intent.out_of_scope:
+        # The merged prompt wrongly refuses some questions about regulations (Slice 9), and
+        # rewording it changes the search query too. So a refusal needs a second opinion.
+        second, _ = await _classify(run, deps.gateway, masked)
+        if second not in (Intent.out_of_scope, Intent.smalltalk):
+            intent, query = Intent.general_question, masked
     if intent is not None and query is not None and deps.cache is not None:
         deps.cache.put(key, intent.value, query)
     return intent or Intent.general_question, query or masked
