@@ -120,6 +120,42 @@
         "title": "Behaviour",
         "type": "string"
       },
+      "BillNote": {
+        "properties": {
+          "citation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Citation Ids",
+            "type": "array"
+          },
+          "code": {
+            "$ref": "#/components/schemas/BillNoteCode"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "BillNote",
+        "type": "object"
+      },
+      "BillNoteCode": {
+        "enum": [
+          "copay",
+          "deductible",
+          "sum_insured_exceeded",
+          "proportionate_deduction",
+          "unreadable_pages",
+          "scanned_document"
+        ],
+        "title": "BillNoteCode",
+        "type": "string"
+      },
       "CaseList": {
         "properties": {
           "cases": {
@@ -339,6 +375,41 @@
           "disclaimer"
         ],
         "title": "CaseSummary",
+        "type": "object"
+      },
+      "CategoryLimit": {
+        "description": "A per-hospitalisation cap compared with the category's total on this bill.",
+        "properties": {
+          "above_limit": {
+            "title": "Above Limit",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ExpenseCategory"
+          },
+          "citation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Citation Ids",
+            "type": "array"
+          },
+          "limit_amount": {
+            "title": "Limit Amount",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "total",
+          "limit_amount",
+          "above_limit"
+        ],
+        "title": "CategoryLimit",
         "type": "object"
       },
       "ChatResponse": {
@@ -1130,6 +1201,187 @@
         "title": "DocumentSummary",
         "type": "object"
       },
+      "ExpenseAssessment": {
+        "description": "The whole response. Nothing is stored. There is deliberately no total of payable.",
+        "properties": {
+          "bill_notes": {
+            "items": {
+              "$ref": "#/components/schemas/BillNote"
+            },
+            "title": "Bill Notes",
+            "type": "array"
+          },
+          "category_limits": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryLimit"
+            },
+            "title": "Category Limits",
+            "type": "array"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "disclaimer": {
+            "default": "",
+            "title": "Disclaimer",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineResult"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "title": "ExpenseAssessment",
+        "type": "object"
+      },
+      "ExpenseCategory": {
+        "enum": [
+          "room_rent",
+          "icu",
+          "nursing",
+          "doctor_fees",
+          "surgery_and_theatre",
+          "medicines",
+          "consumables",
+          "diagnostics",
+          "implants_and_devices",
+          "ambulance",
+          "admin_charges",
+          "other"
+        ],
+        "title": "ExpenseCategory",
+        "type": "string"
+      },
+      "ExpenseCheckRequest": {
+        "additionalProperties": false,
+        "description": "The domain request with the API's limits on document ids.",
+        "properties": {
+          "admission_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admission Date"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseLine"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "policy_document_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Policy Document Id",
+            "type": "string"
+          },
+          "supporting_document_ids": {
+            "items": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Supporting Document Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "policy_document_id",
+          "lines"
+        ],
+        "title": "ExpenseCheckRequest",
+        "type": "object"
+      },
+      "ExpenseLine": {
+        "additionalProperties": false,
+        "description": "One typed line of a hospital bill. ``days`` is for room rent and ICU only.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ExpenseCategory"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          }
+        },
+        "required": [
+          "category",
+          "amount"
+        ],
+        "title": "ExpenseLine",
+        "type": "object"
+      },
+      "ExpenseReason": {
+        "description": "Why a line, or a figure on it, is as it is. ``assess`` emits these; wording renders them.",
+        "enum": [
+          "other_category",
+          "no_clause",
+          "conflicting_clauses",
+          "unaccounted_clause",
+          "unreadable_pages",
+          "poor_scan",
+          "conflicting_figures",
+          "conditions",
+          "period_limit",
+          "room_type",
+          "scanned_text",
+          "sum_insured_unknown",
+          "figure_not_read",
+          "no_limit_stated",
+          "copay_omitted_deductible",
+          "proportionate_deduction_possible"
+        ],
+        "title": "ExpenseReason",
+        "type": "string"
+      },
       "FieldAction": {
         "description": "What the user did with a field. ``rejected``: not my value, and I cannot give one.",
         "enum": [
@@ -1482,6 +1734,112 @@
           "state"
         ],
         "title": "ItemStateRequest",
+        "type": "object"
+      },
+      "LineResult": {
+        "description": "The result for one bill line. ``texts`` are fixed sentences added by rendering.",
+        "properties": {
+          "above_limit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Above Limit"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ExpenseCategory"
+          },
+          "citation_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Citation Ids",
+            "type": "array"
+          },
+          "copay_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copay Amount"
+          },
+          "copay_percent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copay Percent"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "index": {
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "limit_amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Amount"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "reason_codes": {
+            "items": {
+              "$ref": "#/components/schemas/ExpenseReason"
+            },
+            "title": "Reason Codes",
+            "type": "array"
+          },
+          "texts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Texts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "index",
+          "category",
+          "amount",
+          "outcome"
+        ],
+        "title": "LineResult",
         "type": "object"
       },
       "Outcome": {
@@ -2741,6 +3099,53 @@
           }
         },
         "summary": "Refresh Claim"
+      }
+    },
+    "/v1/private/expense-check": {
+      "post": {
+        "operationId": "check_expense_v1_private_expense_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpenseCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseAssessment"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "A chosen document was not found."
+          },
+          "409": {
+            "description": "policy_required or policy_not_ready."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "gateway_busy or assessment_failed. Never a partial result."
+          }
+        },
+        "summary": "Check Expense"
       }
     }
   }

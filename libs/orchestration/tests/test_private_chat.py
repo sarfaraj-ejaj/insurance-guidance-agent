@@ -589,3 +589,17 @@ async def test_garbled_passage_id_with_ambiguous_quote_is_dropped() -> None:
     gw = FakeGateway([MERGED, analysis("appears_covered", ("bogus", Q1, "covers"))])
     r, _ = await ask(gw, [mk("p1", COVER_Q), mk("p2", COVER_Q)])
     assert r.behaviour is Behaviour.abstain and r.verified_count == 0
+
+
+async def test_real_but_wrong_passage_id_is_moved_to_the_only_passage_with_the_quote() -> None:
+    gw = FakeGateway([MERGED, analysis("appears_covered", ("p2", Q1, "covers")), NO_OPP, compose()])
+    r, _ = await ask(gw, [mk("p1", COVER_Q), mk("p2", EXCL_Q)])
+    assert r.answer is not None and r.answer.outcome is Outcome.appears_covered
+    assert r.answer.citations[0].passage_id == "p1"
+
+
+async def test_wrong_passage_id_with_quote_in_two_other_passages_is_dropped() -> None:
+    gw = FakeGateway([MERGED, analysis("appears_covered", ("p3", Q1, "covers"))])
+    passages = [mk("p1", COVER_Q), mk("p2", COVER_Q), mk("p3", EXCL_Q)]
+    r, _ = await ask(gw, passages)
+    assert r.behaviour is Behaviour.abstain and r.verified_count == 0

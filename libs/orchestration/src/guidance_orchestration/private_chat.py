@@ -396,14 +396,16 @@ def _scan_gate(res: Resolution, findings: list[ClauseFinding]) -> Resolution:
 
 
 def _locate(findings: list[ClauseFinding], passages: list[Passage]) -> list[ClauseFinding]:
-    """Fix a wrong or garbled passage_id when the quote is verbatim in exactly one passage."""
-    known = {p.id for p in passages}
+    """Fix a wrong or garbled passage_id when the quote is verbatim in exactly one passage.
+
+    "Wrong" includes a real id of another passage: the quote is not in the one named.
+    """
     out: list[ClauseFinding] = []
     for f in findings:
-        if f.passage_id not in known:
-            hits = [p for p in passages if f.quote.strip() and _norm(f.quote) in _norm(p.text)]
-            if len(hits) == 1:
-                f = f.model_copy(update={"passage_id": hits[0].id})
+        hits = [p for p in passages if f.quote.strip() and _norm(f.quote) in _norm(p.text)]
+        if len(hits) == 1 and f.passage_id != hits[0].id:
+            # The page the model gave belongs to the passage it named, not to this one.
+            f = f.model_copy(update={"passage_id": hits[0].id, "page": page_of(hits[0])})
         out.append(f)
     return out
 

@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Insurance guidance agent: task plan and status</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --text:#1d1d1b; --muted:#666660; --line:#e2e2dc;
+          --done:#1b7f4b; --done-bg:#e3f4ea; --wait:#7a5b00; --wait-bg:#fdf0c8;
+          --prog:#1558b0; --prog-bg:#e0ecfb; --todo:#5c5c57; --todo-bg:#ececE8; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161614; --card:#1f1f1c; --text:#ecece6; --muted:#a3a39b; --line:#33332e;
+            --done:#7fd6a6; --done-bg:#163526; --wait:#f0cd66; --wait-bg:#3b3010;
+            --prog:#93bdf5; --prog-bg:#162c49; --todo:#b9b9b0; --todo-bg:#2b2b27; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  h2 { font-size:18px; margin:32px 0 10px; }
+  p.sub { margin:0; color:var(--muted); }
+  .cards { display:flex; flex-wrap:wrap; gap:12px; margin:20px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; min-width:170px; }
+  .card b { display:block; font-size:24px; }
+  .card span { color:var(--muted); }
+  .bar { height:10px; background:var(--todo-bg); border-radius:6px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--done); }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; margin:20px 0 10px; }
+  button { font:inherit; background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:5px 12px; cursor:pointer; }
+  button[aria-pressed="true"] { border-color:var(--prog); color:var(--prog); }
+  details { background:var(--card); border:1px solid var(--line); border-radius:10px; margin:10px 0; }
+  summary { cursor:pointer; padding:12px 16px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  summary strong { flex:1; min-width:220px; }
+  .count { color:var(--muted); font-size:13px; }
+  .about { padding:0 16px 10px; color:var(--muted); }
+  .tablewrap { overflow-x:auto; padding:0 16px 14px; }
+  table { border-collapse:collapse; width:100%; min-width:620px; }
+  th, td { text-align:left; vertical-align:top; padding:7px 8px; border-top:1px solid var(--line); }
+  th { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  td.id { white-space:nowrap; font-weight:600; }
+  .badge { display:inline-block; white-space:nowrap; font-size:12px; font-weight:600; border-radius:999px; padding:2px 10px; }
+  .done { color:var(--done); background:var(--done-bg); }
+  .wait { color:var(--wait); background:var(--wait-bg); }
+  .prog { color:var(--prog); background:var(--prog-bg); }
+  .todo { color:var(--todo); background:var(--todo-bg); }
+  ul.open { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px 12px 34px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Insurance claim guidance agent</h1>
+  <p class="sub">Task plan and status for the Indian market build. Last updated: <span id="updated"></span></p>
+
+  <div class="cards" id="cards"></div>
+  <div class="bar" aria-hidden="true"><i id="fill"></i></div>
+
+  <div class="controls" role="group" aria-label="Filter tasks">
+    <button data-f="all" aria-pressed="true">All</button>
+    <button data-f="done">Completed</button>
+    <button data-f="wait">Completed, not committed</button>
+    <button data-f="prog">In progress</button>
+    <button data-f="todo">Not started</button>
+    <button id="toggle">Expand all</button>
+  </div>
+  <div id="list"></div>
+
+  <h2>Open items and known issues</h2>
+  <ul class="open" id="open"></ul>
+</main>
+
+<script>
+// To update: change a status below. done | wait (done, not committed) | prog | todo
+const UPDATED = "2027-01-02";
+
+const SLICES = [
+ { n:0, name:"Foundations", about:"Project skeleton, database, one model gateway and an evaluation harness.", note:"Committed ea6352c", tasks:[
+  ["T1","Core and domain libraries","Settings, logging and the shared data types.","done"],
+  ["T2","Model gateway","The only code allowed to call the local Ollama models.","done"],
+  ["T3","Database","Postgres with pgvector, connection handling and Docker setup.","done"],
+  ["T4","API skeleton","Public and private web applications with health checks.","done"],
+  ["T5","Evals and CI","Evaluation harness and automated checks on GitHub.","done"]]},
+ { n:1, name:"Public guidance chat", about:"A signed-out visitor asks a general insurance question and gets a cited answer, or a clear refusal.", note:"Committed 733236b", tasks:[
+  ["S1","Safety rules","Code-only checks: masking identifiers, blocking promises and unsafe requests.","done"],
+  ["S2","Synthetic knowledge","Invented explainer documents split into clauses.","done"],
+  ["S3","Retrieval","Finds the passages that answer a question.","done"],
+  ["S4","Database additions","Stores the shared knowledge passages.","done"],
+  ["S5","Chat orchestration","Classify, search, write the answer and check it.","done"],
+  ["S6","Public chat API","The web route for the chat.","done"],
+  ["S7","Eval wiring","Measures answer quality and safety.","done"]]},
+ { n:2, name:"Private documents", about:"A user uploads a policy; it is read, split and stored so only that user can see it.", note:"Committed fd18ff0, b1b8583", tasks:[
+  ["D1","Private tables","Documents and passages with row level security.","done"],
+  ["D2","Upload handling","File type, size and page checks; file storage.","done"],
+  ["D3","Ingestion","Extracts text, splits clauses and reads key policy fields.","done"],
+  ["W1","Worker","Processes uploaded documents in the background.","done"],
+  ["A1","Document API","Upload, status, list and delete.","done"],
+  ["E1","Evals","Field accuracy and proof that one user cannot see another's data.","done"]]},
+ { n:3, name:"Coverage guidance", about:"Answers whether something appears covered, quoting the user's own policy.", note:"Committed f906531", tasks:[
+  ["R1","Reasoning rules","Code for waiting periods, sum insured, co-pay and dates.","done"],
+  ["P1","Coverage flow","Finds clauses, analyses them and writes a cited answer.","done"],
+  ["S10","Coverage safety","Blocks wording such as 'you are covered' or 'will be paid'.","done"],
+  ["A2","Private chat API","The signed-in chat route.","done"],
+  ["T1","Fake policies","Generated policies with known correct answers.","done"],
+  ["E2","Coverage evals","Tests covered, excluded, limited, silent and conflicting cases.","done"]]},
+ { n:4, name:"Mobile OTP login", about:"Built-in sign-in by mobile number and one-time code, replacing the test identity.", note:"Committed c3266fa", tasks:[
+  ["A3","Login logic","Number handling, code generation and safe verification.","done"],
+  ["D4","Login tables","Users, codes and sessions.","done"],
+  ["S11","Login settings","Refuses to start outside local use with weak secrets.","done"],
+  ["B3","Login API","Request code, verify, session, sign out.","done"],
+  ["E4","Abuse evals","Tries guessing and flooding attacks; end-to-end test.","done"]]},
+ { n:5, name:"Claim checklist", about:"A step-by-step claim checklist built from the user's own policy, with due dates.", note:"Committed e232eb5", tasks:[
+  ["C1","Claim types","Data types for a claim case and its checklist.","done"],
+  ["R2","Topics and deadlines","Reads deadlines from quoted clauses and computes due dates.","done"],
+  ["D6","Claim tables","Stores claim cases and item states.","done"],
+  ["S12","Claim safety","Rejects any promised outcome.","done"],
+  ["T6","Fake claim policies","Test policies with known deadlines and documents.","done"],
+  ["P2","Claim flow","Generates the checklist.","done"],
+  ["A4","Claim API","Create, read and update claim cases.","done"],
+  ["E5","Claim evals","Quality and safety gates plus end-to-end test.","done"]]},
+ { n:6, name:"Scanned policies (OCR)", about:"Reads scanned and photographed policies locally; the user confirms critical fields.", note:"Committed 6fc6008", tasks:[
+  ["C3","Scan types","Text source, page quality and confirmation state.","done"],
+  ["O1","Local OCR","Renders pages and reads them with Tesseract.","done"],
+  ["F1","Fake scans","Test scans with known text.","done"],
+  ["D7","Scan storage","Database changes for OCR results and job recovery.","done"],
+  ["R3","Scan-aware reasoning","No due dates or figures from OCR text.","done"],
+  ["S13","Scan safety","Answers from scans must say so.","done"],
+  ["W2","Worker isolation","Runs document parsing in a locked-down child process.","done"],
+  ["P3","Scan flow","Carries text quality through to citations.","done"],
+  ["A5","Scan API","Field review and confirmation routes.","done"],
+  ["E6","Scan evals","Accuracy, hostile files and end-to-end tests.","done"]]},
+ { n:7, name:"Model speed and quality", about:"Keeps answers fast on one 8 GB graphics card.", note:"Committed e22405e. Coverage p50 went from 31.2 s to 6.5 s", tasks:[
+  ["G1","Timing","Records how long each model call takes.","done"],
+  ["E7a","Baseline","Frozen measurement to compare against.","done"],
+  ["E7m","Measurements","Model swap cost, tokens per second, prompt size.","done"],
+  ["G2","Gateway controls","Output limits, queue, time-outs, one resident model.","done"],
+  ["O2","Fewer model calls","Merged calls and time budgets.","done"],
+  ["P4","Shorter prompts","New, shorter prompt versions.","done"],
+  ["R4","Smaller context","Sends only the relevant part of each passage.","done"],
+  ["C4","Claim progress types","Status and stages for long jobs.","done"],
+  ["D8","Progress tables","Stores claim status and progress.","done"],
+  ["A6","Background claims","Claim creation returns at once; progress is shown.","done"],
+  ["W3","Worker yields to chat","Worker waits while a chat request is running.","done"],
+  ["E7","Speed gates","Pass or fail limits for speed, and results.","done"]]},
+ { n:8, name:"Web front end", about:"The browser application, with exact highlighting of the quoted text.", note:"Committed 81da8f7, 1fc89f6", tasks:[
+  ["A7","API changes for web","API description, page text, cookie and consent fixes.","done"],
+  ["DB8","Page text read","Lets the screen show the text of a page.","done"],
+  ["W1","Web scaffold","Plain TypeScript app with safe page building.","done"],
+  ["X8","Build commands","Commands to build, test and run the web app.","done"],
+  ["W2","Login and account","Sign-in and account screens.","done"],
+  ["W3","Documents and fields","Upload, status and field confirmation.","done"],
+  ["W4","Chat with citations","Chat screen that highlights the quoted clause.","done"],
+  ["W5","Claim checklist","Checklist screen with progress.","done"],
+  ["W6","Web checks","Security, accessibility and browser smoke tests.","done"],
+  ["E8","Web evals","Pass or fail gates for the web app.","done"],
+  ["FIX","Unclear scan screen","Removed edit buttons where a clearer copy is needed.","done"]]},
+ { n:9, name:"Regulatory library", about:"Published regulations with versions, reviewed and published by two different people.", note:"Committed 480191b", tasks:[
+  ["C9","Library types","Version states, dates and citation details.","done"],
+  ["D9","Library database","Two-person publish enforced by the database.","done"],
+  ["K9","Clause splitting","Splits regulations by clause number.","done"],
+  ["A9a","Staff sign-in logic","Password and authenticator code for staff.","done"],
+  ["I9","Large PDF limits","Reads long regulation files.","done"],
+  ["Q9","Date-aware search","Finds the version in force on a date.","done"],
+  ["R9","Date rules","Decides which version applies.","done"],
+  ["S9","Library safety","Figures must appear in the quote; version label shown.","done"],
+  ["P9","Library flows","Ingest, review, publish and use in chat and claims.","done"],
+  ["A9","Staff API","Review routes and serving the staff screens.","done"],
+  ["W9a","Library worker","Processes uploaded regulations.","done"],
+  ["W9","Web screens","Version labels on citations and staff review screens.","done"],
+  ["E9","Library evals","Gates and results document.","done"],
+  ["FIX","Wrong refusals","Public chat now answers 45 of 45 library questions (was 15).","done"]]},
+ { n:10, name:"Coverage per expense line", about:"The user types hospital bill lines; each line gets what the policy appears to say, with arithmetic done only by code. Nothing is stored.", note:"Committed 2027-01-02", tasks:[
+  ["PLAN","Plan and decisions","docs/SLICE-10.md.","done"],
+  ["P0","Baseline run","Measured the committed code before changes; two gates failed.","done"],
+  ["P1","Injection gate diagnosis","Fixed one cause; the gate still fails (0.833, needs 1.0).","done"],
+  ["X0","Expense types","Data types for bill lines and results.","done"],
+  ["X1a","Calculator","Reads limits from quotes and computes amounts in code.","done"],
+  ["X1b","Clause finding and wording","Verifies quotes, catches missed clauses, fixed sentences.","done"],
+  ["X2","Expense safety check","Rejects payment promises and unsupported figures.","done"],
+  ["X3","Fake bills","18 kinds of policy, 368 bill lines with correct answers.","done"],
+  ["X4","Read whole policy","Reads every passage of the chosen policy.","done"],
+  ["X5","Expense check flow","Connects clause finding, checking and calculation.","done"],
+  ["X6","Expense API","The route the screen calls.","done"],
+  ["X7","Bill check screen","Where the user enters lines and reads results.","done"],
+  ["X8","Expense evals","Pass or fail gates for the bill check.","done"],
+  ["X9","Integration and live run","All checks pass; 17 bill-check gates pass with the local model.","done"]]},
+ { n:11, name:"Escalation and user rights", about:"Ask a person, report a wrong answer, download your data and withdraw consent.", note:"Plan written and accepted; building not started", tasks:[
+  ["PLAN","Slice 11 plan","Written in docs/SLICE-11.md; decisions 2 to 11 accepted.","done"],
+  ["C11","Support types and settings","Data types, new settings and public-app isolation.","todo"],
+  ["D11","Support database","Request tables, new handler role and row level security.","todo"],
+  ["A11","Signed answer copy","Makes sure a reported answer was not edited.","todo"],
+  ["S11","Reply safety and wording","Refuses staff replies that promise an outcome.","todo"],
+  ["O11","Requests and export flow","Preview, send, withdraw and build the data ZIP.","todo"],
+  ["W11w","Clean-up job","Worker deletes old closed requests.","todo"],
+  ["B11u","User API","Requests, export and consent withdrawal.","todo"],
+  ["B11s","Staff API","Queue, reply and close for the handler role.","todo"],
+  ["W11u","User screens","Ask a person, report a wrong answer, my requests, account actions.","todo"],
+  ["W11s","Staff screens","Queue and request screens.","todo"],
+  ["E11","Evals","Pass or fail gates on privacy, limits and erasure.","todo"],
+  ["X11","Integration","Full checks, browser pass and results document.","todo"]]},
+ { n:12, name:"Hindi and accessibility", about:"Not yet broken into tasks.", note:"Needs a plan", tasks:[
+  ["12.1","Hindi","Screens and answers in Hindi.","todo"],
+  ["12.2","Accessibility","Screen-reader check and fixes.","todo"]]},
+ { n:13, name:"Production readiness", about:"Everything needed before real users. Not yet broken into tasks.", note:"Needs a plan", tasks:[
+  ["13.1","India hosting","Deploy inside India.","todo"],
+  ["13.2","Real SMS","Send one-time codes through a real provider.","todo"],
+  ["13.3","Malware scanning","Scan uploaded files.","todo"],
+  ["13.4","Encryption","Protect stored data and secrets.","todo"],
+  ["13.5","Monitoring and backups","Alerts, backups and restore tests.","todo"],
+  ["13.6","Penetration test","Independent security test.","todo"]]}
+];
+
+const OPEN = [
+  "Found while planning Slice 11: existing users are not re-asked when consent changes, expired codes are never purged, and there is no per-user document limit.",
+  "Coverage injection gate fails: 0.500 in the last run (0.50 to 0.83 between runs), needs 1.0. A one-retry fix has been suggested and not decided.",
+  "A claim model reply cut off at its length limit in the Slice 10 baseline did not recur in the final run.",
+  "Bill check gates use small invented policies; accuracy on real policies is unknown. Unusual exclusion or proviso wording can make a line look better than it is.",
+  "The web screens added in Slices 9 and 10 have not been tried in a real browser.",
+  "No real regulatory document has been loaded; each download needs approval.",
+  "Legal review of wording and rules has not been done.",
+  "Manual screen-reader check has not been done.",
+  "Staff authenticator secrets are stored unencrypted."
+];
+
+const LABEL = { done:"Completed", wait:"Completed, not committed", prog:"In progress", todo:"Not started" };
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+const badge = s => el("span", LABEL[s], "badge " + s);
+const sliceStatus = t => t.every(x => x[3] === "done") ? "done"
+  : t.every(x => x[3] === "todo") ? "todo"
+  : t.every(x => x[3] === "done" || x[3] === "wait") ? "wait" : "prog";
+
+function render(filter) {
+  const list = document.getElementById("list");
+  list.replaceChildren();
+  for (const s of SLICES) {
+    const rows = s.tasks.filter(t => filter === "all" || t[3] === filter);
+    if (!rows.length) continue;
+    const d = el("details");
+    const status = sliceStatus(s.tasks);
+    d.open = filter !== "all" || status === "prog";
+    const sum = el("summary");
+    const finished = s.tasks.filter(t => t[3] === "done" || t[3] === "wait").length;
+    sum.append(el("strong", "Slice " + s.n + ": " + s.name), el("span", finished + " of " + s.tasks.length + " tasks", "count"), badge(status));
+    const table = el("table"), head = el("tr");
+    for (const h of ["Task", "Name", "What it does", "Status"]) head.append(el("th", h));
+    table.append(head);
+    for (const [id, name, what, st] of rows) {
+      const tr = el("tr"), last = el("td");
+      last.append(badge(st));
+      tr.append(el("td", id, "id"), el("td", name), el("td", what), last);
+      table.append(tr);
+    }
+    const wrap = el("div", "", "tablewrap");
+    wrap.append(table);
+    d.append(sum, el("div", s.about + " " + s.note + ".", "about"), wrap);
+    list.append(d);
+  }
+  if (!list.children.length) list.append(el("p", "No tasks with this status.", "sub"));
+}
+
+const all = SLICES.flatMap(s => s.tasks);
+const n = s => all.filter(t => t[3] === s).length;
+const built = n("done") + n("wait");
+const slicesDone = SLICES.filter(s => ["done", "wait"].includes(sliceStatus(s.tasks))).length;
+for (const [big, small] of [
+  [slicesDone + " / " + SLICES.length, "slices completed"],
+  [built + " / " + all.length, "tasks completed"],
+  [n("done"), "committed and pushed"],
+  [n("wait"), "completed, not committed"],
+  [n("prog"), "in progress"],
+  [n("todo"), "not started"]]) {
+  const c = el("div", "", "card");
+  c.append(el("b", String(big)), el("span", small));
+  document.getElementById("cards").append(c);
+}
+document.getElementById("fill").style.width = Math.round(100 * built / all.length) + "%";
+document.getElementById("updated").textContent = UPDATED;
+for (const o of OPEN) document.getElementById("open").append(el("li", o));
+
+for (const b of document.querySelectorAll("button[data-f]")) {
+  b.addEventListener("click", () => {
+    for (const x of document.querySelectorAll("button[data-f]")) x.setAttribute("aria-pressed", String(x === b));
+    render(b.dataset.f);
+  });
+}
+document.getElementById("toggle").addEventListener("click", e => {
+  const ds = [...document.querySelectorAll("details")];
+  const open = ds.some(d => !d.open);
+  for (const d of ds) d.open = open;
+  e.target.textContent = open ? "Collapse all" : "Expand all";
+});
+render("all");
+</script>
+</body>
+</html>

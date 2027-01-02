@@ -21,6 +21,8 @@ const answer = { behaviour: "answer", message: "Fixture message.", disclaimer: "
 const item = { id: "it1", item_code: "claim_form", category: "document", found: false, label: "Claim form", detail: "Fill it in.", basis: null, citation: { source: "your_document", document_id: "d1", page: 1, quote: "Fixture quote.", passage_id: null, version: null, read_by: "ocr" }, due_date: "2026-12-30", due_basis: "policy", conflict: true, state: "todo" };
 const kase = { id: "c1", status: "ready", progress: null, message: null, claim_type: "cashless", policy_document_id: "d1", admission_date: null, discharge_date: null, event_date: null, generated_at: "2026-12-01T00:00:00Z", newer_documents_since: 1, headings: { document: "Papers" }, items: [item], notices: ["Fixture notice."], checklist_note: "Fixture checklist note.", tick_note: "Fixture tick note.", disclaimer: "Fixture disclaimer." };
 
+const expense = { lines: [{ index: 0, category: "medicines", amount: "100.00", days: null, outcome: "cannot_determine", reason_codes: [], limit_amount: null, above_limit: null, copay_percent: null, copay_amount: null, texts: ["Fixture line sentence."], citation_ids: ["c1"] }], category_limits: [], bill_notes: [{ code: "deductible", text: "Fixture bill note.", citation_ids: ["c1"] }], citations: answer.answer.citations, notices: ["Fixture scan notice."], disclaimer: "Fixture disclaimer." };
+
 /** Render `hash` with the scripted routes ("METHOD /path" -> Response factory); returns the body tree. */
 async function open(hash, routes = {}, { signedIn = true, act } = {}) {
   const doc = fakeDocument();
@@ -48,7 +50,21 @@ const type = (body, tag, value) => first(body, tag).on.input({ target: { value }
 const ask = async (body) => { type(body, "textarea", "Fixture question"); await submit(body); };
 const signInStep2 = async (body) => { type(body, "input", "9999000001"); await submit(body); };
 
+const billLine = async (body) => {
+  await walk(body).find((e) => e.attrs.id === "exp-cat-1").on.change({ target: { value: "room_rent" } });
+  await flush();
+};
+const checkBill = async (body) => {
+  await billLine(body);
+  await walk(body).find((e) => e.attrs.id === "exp-amt-1").on.input({ target: { value: "100" } });
+  await walk(body).find((e) => e.attrs.id === "exp-days-1").on.input({ target: { value: "2" } });
+  await submit(body);
+};
+
 const scenarios = [
+  ["bill form", "#/expenses", { "GET /v1/documents/d1": () => json(detail) }, { act: billLine }, "Number of days"],
+  ["bill form invalid", "#/expenses", { "GET /v1/documents/d1": () => json(detail) }, { act: async (b) => { await billLine(b); await submit(b); } }, "check the marked fields"],
+  ["bill result", "#/expenses", { "GET /v1/documents/d1": () => json(detail), "POST /v1/private/expense-check": () => json(expense) }, { act: checkBill }, "Fixture bill note."],
   ["home idle", "#/", {}, { signedIn: false }, "Ask"],
   ["home answer", "#/", { "POST /v1/chat": () => json({ ...answer, answer: null }) }, { signedIn: false, act: ask }, "Fixture message."],
   ["home busy", "#/", { "POST /v1/chat": () => fail(503, "gateway_busy") }, { signedIn: false, act: ask }, "Fixture detail."],

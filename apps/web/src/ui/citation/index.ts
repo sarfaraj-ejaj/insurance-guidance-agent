@@ -21,6 +21,8 @@ export type PanelState =
 
 export type CardCtx = {
   documentLabel: string;
+  /** For screens that lose their content when left. */
+  hideDocumentLink?: boolean;
   /** DOM id for the card (so a claim can point at it with aria-describedby). */
   id?: string;
   panel?: PanelState | null;
@@ -80,7 +82,7 @@ export function citationCard(c: Citation, ctx: CardCtx): VNode {
     h("blockquote", {}, c.quote),
     c.source_type === "regulation" ? regulationLines(c) : h("p", { class: "citation-place" }, place),
     c.read_by === "ocr" ? h("p", { class: "citation-note" }, own ? S.chat.ocrQuote : S.chat.ocrQuoteLibrary) : null,
-    hasDoc ? h("p", {}, h("a", { href: `#/documents/${c.document_id}` }, S.chat.openDocument)) : null,
+    hasDoc && ctx.hideDocumentLink !== true ? h("p", {}, h("a", { href: `#/documents/${c.document_id}` }, S.chat.openDocument)) : null,
     canShow
       ? h(
           "button",

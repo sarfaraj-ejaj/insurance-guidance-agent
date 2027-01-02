@@ -577,6 +577,21 @@ class PgPrivatePassageStore:
                     data,
                 )
 
+    def _list_document(self, user_id: str, doc_id: str) -> Rows:
+        with session_scope(user_id, engine=self._engine) as s:
+            rows = (
+                s.execute(
+                    text(
+                        "SELECT id, document_id, page, heading, text, text_source, quality "
+                        "FROM private_passage WHERE document_id = :id ORDER BY id"
+                    ),
+                    {"id": doc_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def _fulltext(self, user_id: str, query: str, limit: int) -> Rows:
         with session_scope(user_id, engine=self._engine) as s:
             rows = (
@@ -624,6 +639,13 @@ class PgPrivatePassageStore:
         Raises ``LookupError`` when the document is not the user's; nothing changes then.
         """
         await asyncio.to_thread(self._replace, user_id, doc_id, rows)
+
+    async def list_document(self, user_id: str, document_id: str) -> Rows:
+        """Every passage of one of the user's own documents, in passage (id) order, no limit.
+
+        Empty when the document is not the user's, does not exist, or has no passages.
+        """
+        return await asyncio.to_thread(self._list_document, user_id, document_id)
 
     async def fulltext(self, user_id: str, query: str, limit: int) -> Rows:
         return await asyncio.to_thread(self._fulltext, user_id, query, limit)

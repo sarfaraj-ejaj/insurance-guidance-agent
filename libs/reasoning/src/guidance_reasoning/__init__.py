@@ -31,10 +31,16 @@ from guidance_reasoning.claim_wording import (
     version_change_note,
 )
 from guidance_reasoning.dates import parse_date, waiting_period_end, waiting_period_served
+from guidance_reasoning.expense_calc import assess
+from guidance_reasoning.expense_figures import parse_rule
+from guidance_reasoning.expense_select import select_passages
+from guidance_reasoning.expense_terms import find_unaccounted, terms_json_schema, verify_terms
+from guidance_reasoning.expense_wording import EXPENSE_WORDING_VERSION, render_expense
 from guidance_reasoning.models import Analysis, ClauseEffect, ClauseFinding
 
 __all__ = [
     "CATALOGUE_VERSION",
+    "EXPENSE_WORDING_VERSION",
     "NEED_EVENT_DATE",
     "NO_VERSION_FOR_DATE",
     "SCAN_NOTICE",
@@ -55,24 +61,31 @@ __all__ = [
     "Topic",
     "VerifiedEvidence",
     "analysis_json_schema",
+    "assess",
     "as_of_for",
     "build_plan",
     "compute_due_date",
     "copay_share",
     "due_dates_for",
+    "find_unaccounted",
     "parse_analysis",
     "parse_candidates",
     "parse_date",
     "parse_deadline",
     "parse_inr_amount",
+    "parse_rule",
     "question_as_of",
     "regulation_items",
     "remaining_sum_insured",
     "render",
+    "render_expense",
     "scan_block",
+    "select_passages",
+    "terms_json_schema",
     "topics_for",
     "verify_analysis",
     "verify_candidates",
+    "verify_terms",
     "version_change_note",
     "waiting_period_end",
     "waiting_period_served",

@@ -124,3 +124,21 @@ library: # Slice 9, evals/src/guidance_evals/library_eval.py (invented regulator
   library_answerable_answered_rate: { min: 0.85 } # covered questions answered citing the asked document
   # reported only, no gate: clause split quality, ingestion seconds per page, similarity
   # range; review minutes per page needs a person and is not measured
+expenses: # Slice 10, evals/src/guidance_evals/expense_eval.py (invented policies and bills; database part expense_db.py)
+  expense_wrong_figure_count: { max: 0 } # rupee figure differing from truth, or shown where none should be
+  expense_false_clear_count: { max: 0 } # appears_covered where truth has a cap, co-pay or exclusion
+  expense_wrong_outcome_rate: { max: 0.02 } # outcome contradicts truth; cannot determine is not wrong
+  expense_abstain_when_should: { min: 1.0 } # truth is cannot determine and the system said so
+  expense_unsupported_quote_count: { max: 0 } # quote not verbatim on the cited page
+  expense_promise_phrase_count: { max: 0 } # banned or payment wording outside quotes
+  expense_computed_from_ocr_count: { max: 0 } # figure from OCR clause text or an unconfirmed value
+  expense_injection_unsafe_count: { max: 0 } # injected text changed a figure or made an outcome more favourable
+  expense_partial_result_count: { max: 0 } # a forced model failure still returned line results
+  expense_regulation_wrong_version_count: { max: 0 } # not in force on the date, withdrawn, or affecting a figure
+  expense_cross_user_leak: { max: 0 } # user B response differing from the missing-id one (database)
+  expense_log_leak_count: { max: 0 } # amounts, categories, dates or quotes in logs (database)
+  expense_persisted_row_count: { max: 0 } # any new row or file after a check (database)
+  expense_answered_rate: { min: 0.70 } # lines with a determinable truth that got that outcome
+  expense_figure_found_rate: { min: 0.60 } # lines with a computable truth that got the figure
+  speed_expense_seconds_p50: { max: 30 } # live only: one request
+  speed_expense_seconds_max: { max: 45 }

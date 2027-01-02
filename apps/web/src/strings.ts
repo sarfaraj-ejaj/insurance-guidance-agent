@@ -10,10 +10,11 @@ import { common } from "./strings/common.js";
 import { document } from "./strings/document.js";
 import { documents } from "./strings/documents.js";
 import { errors } from "./strings/errors.js";
+import { expenses } from "./strings/expenses.js";
 import { home } from "./strings/home.js";
 import { login } from "./strings/login.js";
 
-export const S = { common, errors, login, home, documents, document, chat, claims, claim, account } as const;
+export const S = { common, errors, login, home, documents, document, chat, claims, claim, expenses, account } as const;
 
 /** Words the page itself must never use (web_forbidden_wording_count). Applied to page-owned text only. */
 export const FORBIDDEN_WORDING =

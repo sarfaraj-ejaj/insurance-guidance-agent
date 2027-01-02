@@ -25,6 +25,18 @@ just check      # lint, types, layer rules, tests
 just sh uv run pytest libs/core    # run any command in the container
 ```
 
+## Bill check (Slice 10)
+
+A signed-in user picks their health policy and types up to 30 hospital bill lines (`#/expenses` in the website, `POST /v1/private/expense-check`). For each kind of expense the reply quotes what the policy text appears to say and computes only what follows from a figure written there. It checks kinds of expense, not whether a treatment is covered, and never says what will be paid. Nothing is stored. See `docs/SLICE-10.md` (plan) and `docs/SLICE-10-RESULTS.md` (measured results and open risks).
+
+```powershell
+just eval-expense           # scripted gates (needs `just up`)
+```
+
+```powershell
+just eval-expense --live    # the same with the local model (also needs Ollama)
+```
+
 ## Layout
 
 See `docs/adr/0001-project-structure.md`. Rule of thumb: `apps/` are thin entry points, all logic lives in `libs/`, dependencies point downward only (enforced by `import-linter`).

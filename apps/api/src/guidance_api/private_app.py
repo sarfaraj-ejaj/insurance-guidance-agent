@@ -18,6 +18,7 @@ from guidance_api.claims import router as claims_router
 from guidance_api.common import build_app, parse_origins
 from guidance_api.deps import DEV_ENVS, LOCAL_ORIGINS, AuthRuntime, AuthStoreLike, utc_now
 from guidance_api.documents import router as documents_router
+from guidance_api.expenses import router as expenses_router
 from guidance_api.private_chat import router as private_chat_router
 
 ORIGINS_ENV = "GUIDANCE_ALLOWED_ORIGINS"
@@ -59,6 +60,7 @@ def create_private_app(
     app.include_router(documents_router)
     app.include_router(private_chat_router)
     app.include_router(claims_router)
+    app.include_router(expenses_router)
     return app
 
 

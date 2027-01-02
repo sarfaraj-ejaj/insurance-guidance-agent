@@ -49,6 +49,8 @@ const chat = (behaviour, over = {}, readBy = "text_layer") => ({
 const item = (readBy) => ({ id: "it1", item_code: "claim_form", category: "document", found: true, label: "Claim form", detail: "Fill it in.", basis: null, citation: { source: "your_document", document_id: "d1", page: 1, quote: QUOTE, passage_id: null, version: null, read_by: readBy }, due_date: "2026-12-30", due_basis: "policy", conflict: false, state: "todo" });
 const claim = (readBy, notices) => ({ id: "c1", status: "ready", progress: null, message: null, claim_type: "cashless", policy_document_id: "d1", admission_date: null, discharge_date: null, event_date: null, generated_at: "2026-12-01T00:00:00Z", newer_documents_since: 1, headings: { document: "Papers" }, items: [item(readBy)], notices, checklist_note: "Fixture checklist note.", tick_note: "Fixture tick note.", disclaimer: DISCLAIMER });
 
+const expense = (readBy, notices) => ({ lines: [{ index: 0, category: "medicines", amount: "100.00", days: null, outcome: "cannot_determine", reason_codes: [], limit_amount: null, above_limit: null, copay_percent: null, copay_amount: null, texts: [MESSAGE], citation_ids: ["c1"] }], category_limits: [], bill_notes: [], citations: [citation(readBy)], notices, disclaimer: DISCLAIMER });
+
 // ---- scripted server ------------------------------------------------------------------------------
 const json = (body, status = 200) => () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const fail = (status, code) => () => new Response(JSON.stringify({ type: `urn:guidance:error:${code}`, detail: "Fixture detail.", request_id: "req_1" }), { status, headers: { "content-type": "application/problem+json" } });
@@ -74,6 +76,11 @@ const askQuestion = async (body) => {
 };
 const sendPhone = async (body) => {
   await fire(find(body, (e) => e.tag === "input", "phone box"), "input", PHONE);
+  await fire(find(body, (e) => e.tag === "form", "form"), "submit");
+};
+const checkBill = async (body) => {
+  await fire(find(body, (e) => e.attrs.id === "exp-cat-1", "category"), "change", "medicines");
+  await fire(find(body, (e) => e.attrs.id === "exp-amt-1", "amount box"), "input", "100");
   await fire(find(body, (e) => e.tag === "form", "form"), "submit");
 };
 const press = (name) => async (body) =>
@@ -107,6 +114,10 @@ function scenarios(S) {
   add("claim scan", "#/claims/c1", { "GET /v1/private/claims/c1": json(claim("ocr", [NOTICE])) }, { disclaimer: true, scan: { server: [NOTICE], page: [] } });
   add("claim scan without a server notice", "#/claims/c1", { "GET /v1/private/claims/c1": json(claim("ocr", [])) }, { disclaimer: true, scan: { server: [], page: [S.chat.ocrQuote, S.chat.scanNoticeFallback] } });
   add("claim tick", "#/claims/c1", { "GET /v1/private/claims/c1": json(claim("text_layer", [])), "PATCH /v1/private/claims/c1/items/it1": fail(500, "internal_error") }, { act: async (b) => fire(find(b, (e) => e.tag === "select", "tick control"), "change", "done") });
+  const bill = (readBy, notices) => ({ "GET /v1/documents/d1": json(detail), "POST /v1/private/expense-check": json(expense(readBy, notices)) });
+  add("bill result", "#/expenses", bill("text_layer", []), { act: checkBill, disclaimer: true, shows: MESSAGE });
+  add("bill scan result", "#/expenses", bill("ocr", [NOTICE]), { act: checkBill, disclaimer: true, scan: { server: [NOTICE], page: [] } });
+  add("bill scan without a server notice", "#/expenses", bill("ocr", []), { act: checkBill, disclaimer: true, scan: { server: [], page: [S.chat.ocrQuote] } });
   // Streams that end without a `final` event: nothing of the answer may be on the page.
   const cuts = {
     "chat cut after stage": stage,

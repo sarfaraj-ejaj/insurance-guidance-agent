@@ -6,6 +6,7 @@ export const common = {
   documents: "My documents",
   chat: "My policy",
   claims: "My claims",
+  expenses: "Bill check",
   account: "Account",
   signIn: "Sign in",
   loading: "Loading",

@@ -9,6 +9,7 @@ export type Route =
   | { name: "claims" }
   | { name: "claim_new" }
   | { name: "claim"; id: string }
+  | { name: "expenses" }
   | { name: "account" }
   | { name: "not_found" };
 
@@ -29,6 +30,7 @@ export function parseRoute(hash: string): Route {
       case "documents": return { name: "documents" };
       case "chat": return { name: "chat" };
       case "claims": return { name: "claims" };
+      case "expenses": return { name: "expenses" };
       case "account": return { name: "account" };
       default: return { name: "not_found" };
     }
@@ -49,6 +51,7 @@ export function routeToHash(r: Route): string {
     case "claims": return "#/claims";
     case "claim_new": return "#/claims/new";
     case "claim": return `#/claims/${r.id}`;
+    case "expenses": return "#/expenses";
     case "account": return "#/account";
     case "not_found": return "#/";
   }

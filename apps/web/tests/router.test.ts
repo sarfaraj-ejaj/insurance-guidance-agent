@@ -13,6 +13,8 @@ test("parseRoute covers every screen", () => {
   assert.deepEqual(parseRoute("#/claims/new"), { name: "claim_new" });
   assert.deepEqual(parseRoute("#/claims/clm_0123abcd"), { name: "claim", id: "clm_0123abcd" });
   assert.deepEqual(parseRoute("#/account"), { name: "account" });
+  assert.deepEqual(parseRoute("#/expenses"), { name: "expenses" });
+  assert.equal(requiresAuth({ name: "expenses" }), true);
 });
 
 test("unknown paths, odd ids, query strings and extra segments are not found", () => {
@@ -23,7 +25,7 @@ test("unknown paths, odd ids, query strings and extra segments are not found", (
 });
 
 test("routeToHash round-trips", () => {
-  const routes: Route[] = [{ name: "home" }, { name: "login" }, { name: "documents" }, { name: "document", id: "d_1" }, { name: "chat" }, { name: "claims" }, { name: "claim_new" }, { name: "claim", id: "c-1" }, { name: "account" }];
+  const routes: Route[] = [{ name: "home" }, { name: "login" }, { name: "documents" }, { name: "document", id: "d_1" }, { name: "chat" }, { name: "claims" }, { name: "claim_new" }, { name: "claim", id: "c-1" }, { name: "account" }, { name: "expenses" }];
   for (const r of routes) assert.deepEqual(parseRoute(routeToHash(r)), r);
 });
 

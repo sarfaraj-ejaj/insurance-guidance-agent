@@ -123,6 +123,37 @@ class CandidateCache:
         self._store.put(key, list(candidates))
 
 
+TermRef = tuple[str, str, str, int, int]  # kind, category, passage id, start, end
+
+
+class TermCache:
+    """Verified expense terms per (user, documents + content hashes, prompt, schema).
+
+    Holds no quote and nothing about a bill: only where in a passage each term stands. The quote is
+    cut from the stored passage again and verified again on every hit.
+    """
+
+    def __init__(self, store: TtlLru | None = None) -> None:
+        self._store = store or TtlLru(128, 3600.0)
+
+    @staticmethod
+    def key(
+        user_id: str,
+        document_hashes: dict[str, str],
+        prompt_version_id: str,
+        schema: dict[str, Any],
+    ) -> str:
+        docs = ",".join(f"{d}:{h}" for d, h in sorted(document_hashes.items()))
+        return cache_key("expense_terms", user_id, docs, prompt_version_id, schema_digest(schema))
+
+    def get(self, key: str) -> list[TermRef] | None:
+        value = self._store.get(key)
+        return list(value) if isinstance(value, list) else None
+
+    def put(self, key: str, refs: list[TermRef]) -> None:
+        self._store.put(key, list(refs))
+
+
 class EmbeddingCache:
     """Query embeddings by query text and model label. Process memory only."""
 
@@ -140,6 +171,12 @@ class EmbeddingCache:
 _chat = ChatCache()
 _candidates = CandidateCache()
 _embeddings = EmbeddingCache()
+_terms = TermCache()
+
+
+def process_term_cache() -> TermCache:
+    """The shared per-process cache; pass it in ``ExpenseDeps.cache`` to turn caching on."""
+    return _terms
 
 
 def process_chat_cache() -> ChatCache:

@@ -175,3 +175,41 @@ export type ClaimCase = {
 
 export type ClaimSummary = { id: string; status: ClaimStatus; claim_type: ClaimType; generated_at: string; counts: Record<string, number>; disclaimer: string };
 export type ClaimList = { cases: ClaimSummary[]; disclaimer: string };
+
+// ---- expense check ----------------------------------------------------------------------------
+export type ExpenseCategory =
+  | "room_rent" | "icu" | "nursing" | "doctor_fees" | "surgery_and_theatre" | "medicines" | "consumables"
+  | "diagnostics" | "implants_and_devices" | "ambulance" | "admin_charges" | "other";
+/** Money is a decimal string. `days` is sent for room rent and ICU only. */
+export type ExpenseLineInput = { category: ExpenseCategory; amount: string; days?: number };
+export type ExpenseRequest = {
+  policy_document_id: string;
+  supporting_document_ids?: string[];
+  admission_date?: string | null;
+  lines: ExpenseLineInput[];
+};
+export type ExpenseOutcome = "appears_covered" | "appears_covered_with_limits" | "appears_not_covered" | "cannot_determine";
+export type ExpenseLineResult = {
+  index: number;
+  category: ExpenseCategory;
+  amount: string;
+  days: number | null;
+  outcome: ExpenseOutcome;
+  reason_codes: string[];
+  limit_amount: string | null;
+  above_limit: string | null;
+  copay_percent: string | null;
+  copay_amount: string | null;
+  texts: string[]; // the server's sentences, which already carry the figures
+  citation_ids: string[];
+};
+export type ExpenseCategoryLimit = { category: ExpenseCategory; total: string; limit_amount: string; above_limit: string; citation_ids: string[] };
+export type ExpenseNoteCode = "copay" | "deductible" | "sum_insured_exceeded" | "proportionate_deduction" | "unreadable_pages" | "scanned_document";
+export type ExpenseAssessment = {
+  lines: ExpenseLineResult[];
+  category_limits: ExpenseCategoryLimit[];
+  bill_notes: { code: ExpenseNoteCode; text: string; citation_ids: string[] }[];
+  citations: Citation[];
+  notices: string[];
+  disclaimer: string;
+};

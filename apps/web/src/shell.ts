@@ -13,6 +13,7 @@ import { mountClaims, mountNewClaim } from "./views/claims/index.js";
 import { mountDocument } from "./views/document/index.js";
 import { HEADING_ID, type ViewContext } from "./views/documents/context.js";
 import { mountDocuments } from "./views/documents/index.js";
+import { mountExpenses } from "./views/expenses/index.js";
 import { clearSession, getSession, mountLogin, onSessionChange, setSession, type LoginDeps } from "./views/login/index.js";
 import type { ClaimViewContext } from "./views/claim/shared.js";
 
@@ -28,6 +29,7 @@ export type Mounts = {
   claims(ctx: ClaimViewContext): Stop;
   claimNew(ctx: ClaimViewContext): Stop;
   claim(ctx: ClaimViewContext, id: string): Stop;
+  expenses(ctx: ViewContext): Stop;
 };
 
 type El = DomNode & { focus?(): void; hasAttribute?(n: string): boolean; setAttribute?(n: string, v: string): void; hidden?: boolean };
@@ -54,6 +56,7 @@ export function defaultMounts(): Mounts {
     claims: (ctx) => stop(mountClaims(ctx)),
     claimNew: (ctx) => stop(mountNewClaim(ctx)),
     claim: (ctx, id) => stop(mountClaim(ctx, id)),
+    expenses: (ctx) => stop(mountExpenses(ctx)),
   };
 }
 
@@ -145,6 +148,7 @@ export function createShell(env: ShellEnv) {
       case "claims": dispose = mounts.claims(ctx()); break;
       case "claim_new": dispose = mounts.claimNew(ctx()); break;
       case "claim": dispose = mounts.claim(ctx(), route.id); break;
+      case "expenses": dispose = mounts.expenses(ctx()); break;
       case "not_found":
         draw(content, h("h1", { id: HEADING_ID, tabindex: "-1" }, S.common.notFoundTitle));
         break;

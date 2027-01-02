@@ -115,3 +115,7 @@ web-gates:
 # Dev server on http://localhost:3000. Start fixture API servers separately (they listen on the host: ports 8000 public, 8001 private).
 web-dev:
     {{dc}} run --rm -p 3000:3000 -v guidance-web-nm-{{venv}}:/workspace/apps/web/node_modules -w /workspace/apps/web -e HOST=0.0.0.0 -e PUBLIC_API=http://host.docker.internal:8000 -e PRIVATE_API=http://host.docker.internal:8001 dev npm run dev
+
+# Bill check (Slice 10) gates; `just eval-expense --live` uses the local model. Needs `just up`.
+eval-expense *args:
+    {{run}} uv run python -m guidance_evals.expense_eval {{args}}

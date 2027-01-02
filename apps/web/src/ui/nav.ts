@@ -9,6 +9,7 @@ const PRIVATE_ITEMS: Item[] = [
   { label: S.common.documents, hash: "#/documents", names: ["documents", "document"] },
   { label: S.common.chat, hash: "#/chat", names: ["chat"] },
   { label: S.common.claims, hash: "#/claims", names: ["claims", "claim_new", "claim"] },
+  { label: S.common.expenses, hash: "#/expenses", names: ["expenses"] },
   { label: S.common.account, hash: "#/account", names: ["account"] },
 ];
 
